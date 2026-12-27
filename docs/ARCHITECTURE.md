@@ -418,7 +418,7 @@ Pour recevoir les webhooks MTN en local, un tunnel (`cloudflared` ou `ngrok`) ex
 - Tests d'intégration : transactions PostgreSQL, idempotence des webhooks, concurrence.
 - Tests fonctionnels API : auth, cartes, paiements, clôture.
 - Tests frontend : composants et parcours critiques.
-- En phase 1 (réalisé localement) : PHPUnit sur PostgreSQL (`carte_pointage_test`) couvre l'inscription/OTP/connexion JWT, les rôles et l'accès à `/api/me`, la limitation de débit, la sécurité admin et le CSRF, ainsi que les endpoints de santé — 11 tests, 59 assertions. `tests/bootstrap.php` force `APP_ENV=test` et dérive la base `_test` depuis `DATABASE_URL` ; Vitest couvre un test de fumée et `npm run build` vérifie TypeScript/Vite. La CI GitHub Actions exécute migrations, PHPUnit, build et tests (D-026) ; l'audit des dépendances sera renforcé en phase 7.
+- En phase 1 (réalisé localement) : PHPUnit sur PostgreSQL (`carte_pointage_test`) couvre l'inscription/OTP/connexion JWT, les rôles et l'accès à `/api/me`, la limitation de débit, la sécurité admin et le CSRF, ainsi que les endpoints de santé — 11 tests, 59 assertions. `tests/bootstrap.php` force `APP_ENV=test` et dérive la base `_test` depuis `DATABASE_URL` ; Vitest couvre un test de fumée et `npm run build` vérifie TypeScript/Vite. La CI GitHub Actions exécute migrations, PHPUnit, build et tests (D-035) ; l'audit des dépendances sera renforcé en phase 7.
 
 ## 14. Cible de production
 
