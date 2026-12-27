@@ -23,9 +23,14 @@ abstract class ApiTestCase extends WebTestCase
         $this->client->disableReboot();
         $this->entityManager = static::getContainer()->get(EntityManagerInterface::class);
 
+        // Réinitialiser le schéma entier évite tout ordre de suppression instable
+        // lorsque les tables métier ajoutent des clés étrangères entre elles.
+        $connection = $this->entityManager->getConnection();
+        $connection->executeStatement('DROP SCHEMA IF EXISTS public CASCADE');
+        $connection->executeStatement('CREATE SCHEMA public');
+
         $schemaTool = new SchemaTool($this->entityManager);
         $metadata = $this->entityManager->getMetadataFactory()->getAllMetadata();
-        $schemaTool->dropSchema($metadata);
         $schemaTool->createSchema($metadata);
 
         $settings = new CardSettings();
