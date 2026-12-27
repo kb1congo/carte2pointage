@@ -56,7 +56,7 @@ jobs:
       DEFAULT_URI: http://localhost:8080
       DATABASE_URL: postgresql://carte:change-me@127.0.0.1:5432/carte_pointage_test?serverVersion=17&charset=utf8
       MESSENGER_TRANSPORT_DSN: sync://
-      JWT_SECRET: ci-jwt-secret-carte2pointage
+      JWT_SECRET: ci-jwt-secret-carte2pointage-min-32-bytes
       JWT_TTL: '3600'
       SMS_DRIVER: log
       MTN_SMS_API_URL: ''
