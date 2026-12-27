@@ -6,9 +6,9 @@
 ## État actuel
 
 - **Dernière mise à jour** : 2026-12-27
-- **Phase courante** : Phase 2 — Cartes (livrée localement ; en attente de commit/push et de validation CI)
-- **Statut** : phase 1 terminée et validée par la CI GitHub Actions le 2026-12-27 (dépôt Git dédié `kb1congo/carte2pointage`) ; phase 2 terminée localement le 2026-12-27 (domaine pur, entités/migrations, services, API, administration, fixtures, tests : 62 tests PHPUnit / 346 assertions, 1 test Vitest, build frontend OK).
-- **Prochaine action** : commiter et pousser la phase 2 pour valider la CI, puis démarrer la phase 3 (paiements MTN MoMo) dès que les credentials MTN et le tunnel webhook sont disponibles.
+- **Phase courante** : Phase 2 — Cartes (terminée et CI GitHub Actions validée le 2026-12-27)
+- **Statut** : phase 1 terminée et validée par la CI GitHub Actions le 2026-12-27 (dépôt Git dédié `kb1congo/carte2pointage`) ; phase 2 terminée et validée par la CI GitHub Actions le 2026-12-27 (domaine pur, entités/migrations, services, API, administration, fixtures, tests : 62 tests PHPUnit / 346 assertions, 1 test Vitest, build frontend OK).
+- **Prochaine action** : démarrer la phase 3 (paiements MTN MoMo) dès que les credentials MTN et le tunnel webhook sont disponibles ; préparer la validation du contenu des CGU `v1`.
 
 ## Phases
 
@@ -16,7 +16,7 @@
 |---|---|---|---|
 | 0. Cadrage | Terminée (documentation) | 2026-12-26 | Cahier des charges, architecture et décisions rédigés |
 | 1. Socle | Terminée (CI validée le 2026-12-27) | 2026-12-26 | Docker, Symfony, PostgreSQL, Redis, auth JWT, OTP SMS journal, EasyAdmin, React/Vite, tests, CI |
-| 2. Cartes | Terminée localement (2026-12-27) | 2026-12-27 | Domaine pur, entités/migrations, API, EasyAdmin paramètres + CGU, fixtures, 62 tests PHPUnit |
+| 2. Cartes | Terminée (CI validée le 2026-12-27) | 2026-12-27 | Domaine pur, entités/migrations, API, EasyAdmin paramètres + CGU, fixtures, 62 tests PHPUnit |
 | 3. Paiements | À faire | — | MTN Collections, webhook, réconciliation, imputation, grand livre |
 | 4. Client PWA | À faire | — | React PWA, tableau de bord, grille, notifications |
 | 5. Clôture | À faire | — | Retrait, renouvellement, MTN Disbursements |
@@ -73,13 +73,12 @@
 
 ## En cours
 
-- Aucun développement en cours. La phase 2 est livrée localement le 2026-12-27 ; restent le commit/push et la validation CI GitHub Actions.
+- Aucun développement en cours. La phase 2 est terminée et validée par la CI GitHub Actions le 2026-12-27 (backend et frontend).
 
 ## Prochaines actions
 
-1. Commiter et pousser la phase 2 pour déclencher la CI GitHub Actions (backend et frontend).
-2. Phase 3 — Paiements : obtenir les credentials MTN MoMo et la procédure de tunnel webhook, puis implémenter la demande de paiement, le webhook, la réconciliation et l'imputation (domaine `AllocationCalculator` déjà prêt).
-3. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
+1. Phase 3 — Paiements : obtenir les credentials MTN MoMo et la procédure de tunnel webhook, puis implémenter la demande de paiement, le webhook, la réconciliation et l'imputation (domaine `AllocationCalculator` déjà prêt).
+2. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
 
 ## Blocages et points ouverts
 
@@ -154,7 +153,7 @@
 - Documentation alignée : `DECISIONS.md`, `CAHIER_DES_CHARGES.md`, `ARCHITECTURE.md`, `AGENTS.md`, `README.md`, `PROGRESSION.md`.
 - Décisions validées par l'utilisateur (recommandations des points d'arbitrage acceptées) ; aucun code modifié.
 
-### 2026-12-27 — Phase 2 : cartes implémentées et validées localement
+### 2026-12-27 — Phase 2 : cartes implémentées et validées par la CI
 
 - Domaine pur `backend/src/Domain/Card/` : calendrier `Africa/Brazzaville` (mois calendaires, repli fin de mois, semaines incomplètes), devis à montant fixe et objectif final ajusté, frais et clôture avec solde crédit, imputation partielle et solde crédit, renouvellement.
 - Entités et migrations : `Version20261227000000` (`card_settings`, `terms_versions`, `cards`, `installments`, `card_renewals`) et `Version20261227000001` (trigger PostgreSQL d'immuabilité de `terms_versions`).
@@ -162,9 +161,10 @@
 - API : `GET /api/terms/current` public ; `POST /api/cards/quote` (`422 BELOW_MINIMUM`) ; `POST /api/cards` (`201`, acceptations explicites, `409 CARD_LIMIT_REACHED`) ; `GET /api/cards`, `GET /api/cards/{id}`, `GET /api/cards/{id}/installments`, `GET /api/cards/{id}/renewal-quote` (`422 RENEWAL_NOT_ELIGIBLE`) ; codes d'erreur stables dans `code`.
 - EasyAdmin : « Paramètres des cartes » en modification seule avec validation et audit avant/après ; « CGU » en création seule avec hash/date/auteur fixés à la publication, audit, édition et suppression désactivées ; liens menu ajoutés.
 - Fixtures : commande `app:seed-dev` (paramètres par défaut + fixture CGU `v1` si absente, refusée en production), idempotence vérifiée ; README, AGENTS, ARCHITECTURE et PROGRESSION mis à jour.
-- Tests : 62 tests PHPUnit / 346 assertions (41 domaine, 7 cartes/CGU, 3 administration, 11 phase 1), 1 test Vitest, build TypeScript/Vite OK, `doctrine:schema:validate` OK, migrations appliquées et trigger d'immuabilité vérifié.
+- Tests : 62 tests PHPUnit / 346 assertions (41 domaine, 7 cartes/CGU, 3 administration, 11 phase 1), 1 test Vitest, build TypeScript/Vite OK, `doctrine:schema:validate` OK, migrations appliquées et trigger d'immuabilité vérifié ; `ApiTestCase` réinitialise le schéma PostgreSQL complet (`DROP SCHEMA public CASCADE` / `CREATE SCHEMA public`) pour éviter les dépendances de clés étrangères entre tests.
+- CI GitHub Actions validée le 2026-12-27 (exécution `52161165229` sur `7f7d274`) : jobs backend (PHPUnit) et frontend (build + Vitest) verts.
 - Décisions ajoutées ou modifiées : aucune (application de D-036 à D-041).
-- Blocages : inchangés (credentials MTN MoMo/SMS et tunnel webhook pour la phase 3 ; contenu juridique `v1` des CGU et points d'infrastructure avant production). Reste à faire : commit/push et validation CI.
+- Blocages : inchangés (credentials MTN MoMo/SMS et tunnel webhook pour la phase 3 ; contenu juridique `v1` des CGU et points d'infrastructure avant production).
 
 ## Modèle de mise à jour
 

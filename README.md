@@ -4,7 +4,7 @@ Application web mobile-first d'épargne numérique reposant sur des contrats app
 
 Projet porté par une société déclarée en République du Congo. Le MVP démarre avec **MTN MoMo** ; Airtel Money est prévu ensuite.
 
-> **Statut du projet** : phase 1 (socle) terminée et validée par la CI GitHub Actions le 2026-12-27 sur le dépôt dédié `kb1congo/carte2pointage`. La phase 2 (cartes) est implémentée et validée localement le 2026-12-27 : domaine pur des échéances/devis/frais/imputation/renouvellement, entités et migrations (`card_settings`, `terms_versions`, `cards`, `installments`, `card_renewals`), API des cartes et des CGU, écrans EasyAdmin « Paramètres des cartes » et « CGU », commande de fixtures de développement, 62 tests PHPUnit / 346 assertions. La phase 3 (paiements MTN MoMo) est la prochaine étape.
+> **Statut du projet** : phase 1 (socle) terminée et validée par la CI GitHub Actions le 2026-12-27 sur le dépôt dédié `kb1congo/carte2pointage`. La phase 2 (cartes) est terminée et validée par la CI GitHub Actions le 2026-12-27 : domaine pur des échéances/devis/frais/imputation/renouvellement, entités et migrations (`card_settings`, `terms_versions`, `cards`, `installments`, `card_renewals`), API des cartes et des CGU, écrans EasyAdmin « Paramètres des cartes » et « CGU », commande de fixtures de développement, 62 tests PHPUnit / 346 assertions. La phase 3 (paiements MTN MoMo) est la prochaine étape.
 
 ## Objectifs
 
@@ -173,7 +173,7 @@ Lancer PHPUnit dans le conteneur :
 docker compose exec php ./vendor/bin/phpunit
 ```
 
-`backend/tests/bootstrap.php` force `APP_ENV=test` et dérive automatiquement la base `carte_pointage_test` depuis la `DATABASE_URL` du conteneur (ajout du suffixe `_test`). Les tests recréent leur schéma à partir du mapping Doctrine ; la suite de phase 2 compte 62 tests et 346 assertions (domaine pur, API cartes/CGU, administration).
+`backend/tests/bootstrap.php` force `APP_ENV=test` et dérive automatiquement la base `carte_pointage_test` depuis la `DATABASE_URL` du conteneur (ajout du suffixe `_test`). Les tests réinitialisent le schéma PostgreSQL complet puis recréent les tables à partir du mapping Doctrine ; la suite de phase 2 compte 62 tests et 346 assertions (domaine pur, API cartes/CGU, administration), validée par la CI GitHub Actions.
 
 ### Frontend
 
