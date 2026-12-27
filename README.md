@@ -4,7 +4,7 @@ Application web mobile-first d'épargne numérique reposant sur des contrats app
 
 Projet porté par une société déclarée en République du Congo. Le MVP démarre avec **MTN MoMo** ; Airtel Money est prévu ensuite.
 
-> **Statut du projet** : phase 1 (socle) terminée et validée par la CI GitHub Actions le 2026-12-27 sur le dépôt dédié `kb1congo/carte2pointage`. Le socle Docker, Symfony 7.4/PHP 8.4, PostgreSQL, Redis, l'authentification API JWT, l'OTP SMS en mode journal, EasyAdmin et le squelette React/Vite sont en place et testés. Les règles financières (cartes, échéances, paiements) arrivent en phase 2.
+> **Statut du projet** : phase 1 (socle) terminée et validée par la CI GitHub Actions le 2026-12-27 sur le dépôt dédié `kb1congo/carte2pointage`. Le socle Docker, Symfony 7.4/PHP 8.4, PostgreSQL, Redis, l'authentification API JWT, l'OTP SMS en mode journal, EasyAdmin et le squelette React/Vite sont en place et testés. Les règles métier de la phase 2 (cartes, échéances, frais, renouvellement, CGU) sont tranchées (D-036 à D-041) ; l'implémentation est la prochaine étape.
 
 ## Objectifs
 
@@ -49,7 +49,13 @@ Projet porté par une société déclarée en République du Congo. Le MVP déma
   - carte renouvelée, sinon : **3,5 %**.
 - Les frais sont arrondis au franc supérieur ; l'assiette inclut le solde reporté d'un renouvellement (hors solde crédit).
 - Le renouvellement conserve durée et fréquence ; nouvel objectif = solde reporté + objectif initial.
-- Après 1 an sans versement, la carte passe en dormant ; elle reste ouverte et un rappel mensuel est envoyé.
+- Dates calculées en calendrier réel sur `Africa/Brazzaville` : mois calendaires, fin de mois ramenée au dernier jour, première échéance en fin de période, dernière échéance à la date de fin (D-036).
+- Objectif minimum 1 000 XAF ; dernière échéance calculée ≥ 1 XAF ; 10 cartes ouvertes non complètes maximum (D-037).
+- Minimum d'un paiement = reste dû de l'échéance impayée la plus ancienne ; une échéance future peut être partiellement alimentée ; statuts `pending`, `partial`, `paid` (D-038).
+- Statuts de carte `active`, `complete`, `dormant`, `closed`, `renewed` ; la dormance se mesure depuis le dernier paiement confirmé ou la date de création ; une carte complète ne devient jamais dormante (D-039).
+- Renouvellement : la nouvelle carte démarre à la date effective, avec les mêmes durée/fréquence ; solde crédit reporté séparément (D-040).
+- CGU versionnées immuables ; création et renouvellement exigent l'acceptation de la version courante (D-041).
+- Après 1 an sans versement confirmé, une carte non complète passe en dormant ; elle reste ouverte et un rappel mensuel est envoyé.
 - Le numéro de téléphone est verrouillé après inscription ; seul l'admin peut le modifier, avec audit.
 - Au MVP, la réinitialisation de mot de passe est une action administrateur auditée.
 

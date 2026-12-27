@@ -324,6 +324,85 @@
 - **Décision** : Le dossier `carte2pointage/` est un dépôt Git autonome dont le remote `origin` est `https://github.com/kb1congo/carte2pointage.git`, sur la branche `main`. Le workflow CI est déplacé dans `.github/workflows/ci.yml` à la racine de ce dépôt, avec un filtre de chemins `backend/**`, `frontend/**` et `.github/workflows/**`, et des `working-directory` relatifs à la racine du projet. Le dossier est ignoré localement dans le dépôt parent via `/mnt/d/Projets/.git/info/exclude`.
 - **Conséquences** : D-026 est remplacée. Le workflow ne dépend plus de l'arborescence `carte2pointage/` du dépôt parent ; les autres projets du dossier parent restent hors du dépôt `carte2pointage`. Le secret JWT de test de la CI doit compter au moins 32 octets pour HS256 (`firebase/php-jwt` v7).
 
+## D-036 — Calendrier réel et dates d'échéance
+
+- **Date** : 2026-12-27
+- **Statut** : Acceptée
+- **Contexte** : Les durées et fréquences doivent produire des dates non ambiguës, notamment pour les mois calendaires, les fins de mois et les échéances hebdomadaires. Précise D-007 et D-008.
+- **Décision** :
+  - Les dates métier (`start_date`, `end_date`, `due_date`) sont calculées en date locale `Africa/Brazzaville` et stockées en `DATE` ; les horodatages techniques restent en UTC.
+  - Durées : 1 semaine = +7 jours ; 1 mois = +1 mois calendaire ; 3 mois = +3 mois calendaires ; 6 mois = +6 mois calendaires ; 1 an = +12 mois calendaires. Un jour inexistant dans le mois cible est ramené au dernier jour du mois (31 janvier + 1 mois = 28/29 février ; 29 février + 1 an = 28 février).
+  - Fréquences : journalière = +1 jour ; hebdomadaire = +7 jours ; mensuelle = +1 mois calendaire avec ancrage sur le jour de début et repli sur le dernier jour du mois si besoin.
+  - La première échéance est due à la fin de la première période, jamais le jour de la création. La dernière échéance correspond exactement à `end_date`.
+  - Fréquence journalière : `N = nombre de jours entre start_date et end_date`. Fréquence hebdomadaire : `N = ceil(nombre_de_jours / 7)` ; la dernière période peut être plus courte. Fréquence mensuelle (3, 6 ou 12 mois) : `N = 3, 6 ou 12`.
+  - La date de fin est atteinte lorsque `date_locale_aujourd_hui >= end_date` (borne incluse). Une échéance est en retard lorsque `date_locale_aujourd_hui > due_date`.
+- **Conséquences** : Un mois calendaire peut compter 28, 29, 30 ou 31 jours ; une durée d'un mois n'est pas une durée fixe de 30 jours. Les calculs de dates sont testés sur les fins de mois, les années bissextiles et le fuseau Africa/Brazzaville.
+
+## D-037 — Objectif minimum, validation des échéances et limite de cartes
+
+- **Date** : 2026-12-27
+- **Statut** : Acceptée
+- **Contexte** : Avec un minimum par échéance arrondi au franc supérieur, un objectif trop faible peut produire une dernière échéance nulle ou négative. Précise D-006 et D-008.
+- **Décision** :
+  - L'objectif saisi est un entier XAF supérieur ou égal à **1 000 XAF**. Aucun plafond métier n'est fixé en phase 2, en dehors de la capacité `BIGINT` ; un plafond éventuel sera défini avec les limites MTN en phase 3.
+  - La création est refusée si la dernière échéance calculée est inférieure à 1 XAF. Le prochain montant valide proposé est `N * ceil(objectif / N)`, où `N` est le nombre d'échéances.
+  - Un client peut détenir au maximum **10 cartes ouvertes non complètes** (statuts `active` ou `dormant`). Les cartes `complete`, `closed` et `renewed` ne sont pas comptées. Cette limite est configurable.
+- **Conséquences** : Une valeur comme 1 000 XAF sur 365 échéances journalières produit une dernière échéance négative (-92 XAF) ; le prochain montant valide est 1 095 XAF (`365 * ceil(1000 / 365)`). Aucun objectif n'est modifié silencieusement.
+
+## D-038 — Paiement minimum, échéances partielles et assiette des frais
+
+- **Date** : 2026-12-27
+- **Statut** : Acceptée
+- **Contexte** : L'imputation successive d'un paiement peut laisser une échéance partiellement alimentée. Le paiement partiel inférieur au minimum dû reste hors périmètre. Précise D-009 et D-011.
+- **Décision** :
+  - Le montant minimum d'un paiement est le reste dû de l'échéance impayée la plus ancienne (`amount_due - amount_paid`). Un montant inférieur est refusé.
+  - Un paiement supérieur ou égal au minimum s'impute sur les échéances dans l'ordre ; une échéance peut être partiellement payée si le paiement dépasse l'échéance courante sans suffire pour la suivante. Le trop-perçu au-delà de la dernière échéance devient un solde crédit.
+  - Les échéances ont les statuts `pending`, `partial` et `paid`.
+  - « Toutes échéances payées » signifie que chaque échéance est intégralement soldée (`amount_paid == amount_due`).
+  - L'assiette des frais est `somme(amount_paid des échéances) + carried_amount` ; le solde crédit reste exclu. Les montants partiellement imputés sur une échéance font partie de l'assiette.
+- **Conséquences** : Le paiement partiel au sens « versement inférieur au minimum dû » reste hors périmètre MVP ; l'alimentation partielle d'une échéance future par un paiement supérieur au minimum est autorisée et suivie.
+
+## D-039 — Machine d'états des cartes et dormance
+
+- **Date** : 2026-12-27
+- **Statut** : Acceptée
+- **Contexte** : La carte complète, la dormance et les cartes terminées ont des comportements distincts. Précise D-014.
+- **Décision** :
+  - Statuts : `active` (ouverte avec au moins une échéance non entièrement payée), `complete` (toutes les échéances intégralement payées), `dormant` (non complète, sans paiement confirmé depuis 1 an), `closed` (clôturée après retrait), `renewed` (remplacée par une nouvelle carte).
+  - `active → complete` dès que toutes les échéances sont soldées, même avant `end_date`. Une carte `complete` reste ouverte et peut être clôturée ou renouvelée selon les conditions de frais.
+  - `active → dormant` lorsque `date_locale_aujourd_hui >= référence + 1 an`, avec `référence` = date du dernier paiement confirmé, ou date de création si aucun paiement n'a eu lieu. Seuls les paiements confirmés remettent le compteur à zéro.
+  - Une carte `complete` ne devient jamais `dormant`.
+  - `dormant → active` automatiquement à la réception d'un paiement confirmé, ou par réactivation administrative. Si le paiement solde toutes les échéances, la carte passe à `complete`.
+  - `closed` et `renewed` sont terminaux : aucun paiement n'est accepté.
+- **Conséquences** : La dormance est un état de relance, pas une fermeture ; une carte dormante peut être réactivée par un paiement ou par l'admin. Les cartes complètes ne sont pas comptées dans la limite de cartes ouvertes non complètes.
+
+## D-040 — Renouvellement : périmètre phase 2, date de début et report
+
+- **Date** : 2026-12-27
+- **Statut** : Acceptée
+- **Contexte** : Les paiements et le grand livre arrivent en phases 3 et 5 ; le renouvellement doit être spécifié sans dépendre encore des décaissements MTN. Précise D-013.
+- **Décision** :
+  - En phase 2 : implémenter le domaine pur `RenewalCalculator`, la table `card_renewals` et l'endpoint de devis `GET /api/cards/{id}/renewal-quote`. L'exécution réelle via `POST /api/cards/{id}/renew` est livrée en phase 5 avec les clôtures et le grand livre.
+  - Conditions : `end_date` atteinte et toutes les échéances intégralement payées.
+  - La nouvelle carte commence à la **date effective du renouvellement** (date locale), et non à l'ancienne `end_date`, pour éviter des échéances immédiatement en retard.
+  - La nouvelle carte conserve la durée et la fréquence ; l'objectif initial de référence est `target_amount - carried_amount` de l'ancienne carte ; le solde reporté est l'épargne diminuée des frais ; nouvel objectif = solde reporté + objectif initial ; les échéances portent sur l'objectif initial ; le solde crédit est reporté séparément, hors objectif et hors frais.
+  - Les frais sont calculés selon D-012/D-028/D-029 sur l'assiette `somme(amount_paid) + carried_amount`, solde crédit exclu.
+  - Le renouvellement exige l'acceptation de la version courante des CGU sur la nouvelle carte.
+- **Conséquences** : L'ancienne carte passe à `renewed` lors de l'exécution en phase 5. Un renouvellement tardif ne crée pas rétroactivement des retards.
+
+## D-041 — CGU versionnées et validation de la version courante
+
+- **Date** : 2026-12-27
+- **Statut** : Acceptée
+- **Contexte** : D-032 exige des CGU versionnées et archivées ; il faut préciser leur stockage et le contrôle à la création d'une carte. Précise D-032.
+- **Décision** :
+  - Table `terms_versions` immuable : `version` unique (par exemple `v1`), `content`, `content_hash`, `effective_at`, `created_at`. Une version publiée n'est jamais modifiée ni supprimée ; toute modification crée une nouvelle version.
+  - `cards` référence `terms_version_id` et enregistre `accepted_at` (horodatage UTC). L'acceptation reste ainsi rattachée à la version exacte archivée.
+  - `GET /api/terms/current` expose la version courante. `POST /api/cards` exige `terms_version` et une acceptation explicite `accept_terms: true` ; le serveur refuse si la version n'est pas la version courante.
+  - Le contenu de la version `v1` doit être rédigé et validé avant la mise en production ; aucun texte juridique provisoire n'est publié en production. En développement et en test, une fixture peut être utilisée.
+  - Le renouvellement exige également l'acceptation de la version courante sur la nouvelle carte.
+- **Conséquences** : Un client ayant accepté une version obsolète doit accepter la version courante avant de créer ou renouveler une carte. Les preuves d'acceptation antérieures restent conservées.
+
 ---
 
 ## Décisions remplacées (archive)

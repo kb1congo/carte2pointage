@@ -6,9 +6,9 @@
 ## État actuel
 
 - **Dernière mise à jour** : 2026-12-27
-- **Phase courante** : Phase 1 — Socle terminée (dépôt Git dédié `kb1congo/carte2pointage`, CI GitHub Actions validée le 2026-12-27)
-- **Statut** : socle Docker, backend Symfony 7.4/PHP 8.4 et frontend React/Vite/TS opérationnels et vérifiés en local ; base PostgreSQL migrée ; tests PHPUnit (11 tests, 59 assertions) et Vitest (1 test) au vert en local et en CI.
-- **Prochaine action** : démarrer la phase 2 (Cartes) par les règles métier pures et testables (échéances, frais, imputation, renouvellement) avant les entités et l'API.
+- **Phase courante** : Phase 2 — Cartes (prête à démarrer ; règles métier tranchées par D-036 à D-041)
+- **Statut** : phase 1 terminée et validée par la CI GitHub Actions le 2026-12-27 (dépôt Git dédié `kb1congo/carte2pointage`) ; règles métier de la phase 2 documentées, aucun code de phase 2 commencé.
+- **Prochaine action** : implémenter la phase 2 en commençant par les règles pures testables sans HTTP ni base de données (échéances, frais, imputation, renouvellement).
 
 ## Phases
 
@@ -16,7 +16,7 @@
 |---|---|---|---|
 | 0. Cadrage | Terminée (documentation) | 2026-12-26 | Cahier des charges, architecture et décisions rédigés |
 | 1. Socle | Terminée (CI validée le 2026-12-27) | 2026-12-26 | Docker, Symfony, PostgreSQL, Redis, auth JWT, OTP SMS journal, EasyAdmin, React/Vite, tests, CI |
-| 2. Cartes | À faire | — | Création, échéances, grille, frais, renouvellement |
+| 2. Cartes | Prête à démarrer (règles tranchées par D-036 à D-041) | — | Domaine pur, entités/migration, API, grille, CGU, devis de renouvellement |
 | 3. Paiements | À faire | — | MTN Collections, webhook, réconciliation, imputation, grand livre |
 | 4. Client PWA | À faire | — | React PWA, tableau de bord, grille, notifications |
 | 5. Clôture | À faire | — | Retrait, renouvellement, MTN Disbursements |
@@ -51,19 +51,20 @@
 
 ## En cours
 
-- Aucun développement en cours. Phase 1 clôturée le 2026-12-27 : dépôt Git dédié lié et CI GitHub Actions verte ; la phase 2 peut démarrer.
+- Règles métier de la phase 2 tranchées et documentées le 2026-12-27 (D-036 à D-041) ; aucun code de phase 2 commencé. La phase 1 est clôturée (dépôt Git dédié lié et CI GitHub Actions verte).
 
 ## Prochaines actions
 
-1. Phase 2 — Cartes : trancher les règles métier restantes (calendrier des échéances, objectif minimum, paiements partiels, statuts/dormance, périmètre du renouvellement, CGU), puis isoler les règles pures (calcul des échéances selon durée/fréquence, minimum arrondi au franc supérieur, frais 3 %/3,5 %/0 %, imputation des paiements, renouvellement) avec tests unitaires sans HTTP ni base.
-2. Ajouter les entités et migrations des cartes, échéances et paiements, puis l'API client correspondante.
+1. Phase 2 — Cartes : implémenter d'abord les règles pures testables sans HTTP ni base (`ScheduleCalculator`, `FeeCalculator`, `AllocationCalculator`, `RenewalCalculator`) en respectant D-036 à D-040, avec tests unitaires sur les fins de mois, années bissextiles, fuseau Africa/Brazzaville, arrondis, imputation partielle, frais et report de renouvellement.
+2. Phase 2 — Cartes : ajouter les entités et migrations (`terms_versions`, `cards`, `installments`, `card_renewals`), les services applicatifs, les API (`GET /api/terms/current`, `POST/GET /api/cards`, échéances, `GET /api/cards/{id}/renewal-quote`) et la grille de pointage, avec fixtures CGU de développement/test.
 3. Phase 3 — Paiements : obtenir les credentials MTN MoMo et la procédure de tunnel webhook, puis implémenter la demande de paiement, le webhook et la réconciliation.
+4. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
 
 ## Blocages et points ouverts
 
 - **MTN MoMo** : credentials réels et tunnel webhook à mettre en place avant la phase 3.
 - **MTN SMS** : credentials réelles à configurer avant la mise en production (`SMS_DRIVER=mtn` obligatoire en production) ; l'envoi réel `MtnSmsSender` devra être testé à ce moment.
-- **CGU** : contenu et versions initiales à rédiger en phase 2/4 (D-032).
+- **CGU** : contenu de la version `v1` à rédiger et valider avant la mise en production ; une fixture suffit en développement et en test (D-041), ce qui ne bloque pas la phase 2.
 - **Production** : fournisseur VPS, outil de supervision et rétention des sauvegardes à préciser avant la phase 7 (D-033).
 
 ## Journal
@@ -114,6 +115,12 @@
 - Second passage CI vert (`run 52140430862`) : backend (11 tests, 59 assertions) et frontend (build TypeScript/Vite + 1 test Vitest) réussis — https://github.com/kb1congo/carte2pointage/actions/runs/52140430862.
 - Dépôt parent nettoyé : `/carte2pointage/` ajouté à `/mnt/d/Projets/.git/info/exclude` et ancien workflow supprimé après déplacement.
 - Documentation mise à jour : D-035 ajoutée, D-026 marquée remplacée, README, AGENTS et ARCHITECTURE alignés.
+
+### 2026-12-27 — Règles métier de la phase 2 tranchées
+
+- Décisions ajoutées : D-036 (calendrier réel, dates locales Africa/Brazzaville, mois calendaires, échéances de fin de période), D-037 (objectif minimum 1 000 XAF, dernière échéance ≥ 1 XAF, limite de 10 cartes ouvertes non complètes), D-038 (paiement minimum, échéances partielles, assiette des frais), D-039 (machine d'états et dormance), D-040 (périmètre du renouvellement en phase 2, date de début et report), D-041 (CGU versionnées et validation de la version courante).
+- Documentation alignée : `CAHIER_DES_CHARGES.md`, `ARCHITECTURE.md`, `AGENTS.md`, `README.md` et `PROGRESSION.md`.
+- Aucun code de phase 2 écrit ; aucun blocage pour démarrer la phase 2. Seul le contenu de la version `v1` des CGU reste à valider avant la mise en production (fixture en dev/test).
 
 ## Modèle de mise à jour
 

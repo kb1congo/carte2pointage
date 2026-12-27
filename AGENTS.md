@@ -19,6 +19,7 @@ Lire systématiquement, dans cet ordre :
 
 - Phase 0 terminée : cadrage et documentation.
 - Phase 1 terminée et CI GitHub Actions validée le 2026-12-27 : `compose.yaml`, Dockerfiles et `infra/docker/postgres/init-test-db.sh` créés ; `backend/` opérationnel (Symfony 7.4, entités `users`/`phone_verifications`/`audit_logs`, migration, auth JWT, OTP SMS journal, rate limiting, EasyAdmin, commande `app:create-admin`, tests PHPUnit au vert) ; `frontend/` initialisé (squelette React/Vite/TS, Vitest, build OK) ; workflow CI `.github/workflows/ci.yml` dans le dépôt dédié.
+- Phase 2 — Cartes : règles métier tranchées et documentées (D-036 à D-041) ; implémentation à démarrer par le domaine pur testable (échéances, frais, imputation, renouvellement), puis entités/migration, services et API.
 - Stack retenue : Symfony 7.4 LTS + PHP 8.4, PostgreSQL, Redis, Symfony Messenger, React + Vite + TypeScript PWA, EasyAdmin, Nginx, Docker Compose.
 - Node.js ne tourne pas en production : il sert uniquement au build/dev du frontend.
 
@@ -29,6 +30,15 @@ Lire systématiquement, dans cet ordre :
 - CI dans `.github/workflows/ci.yml` du dépôt dédié `carte2pointage`, filtre `backend/**`, `frontend/**` et `.github/workflows/**` (D-035, remplace D-026).
 - Frontend phase 1 : squelette uniquement, sans écrans d'auth définitifs (D-027).
 - D-022 tranchée : frais arrondis au franc supérieur (D-028), solde reporté inclus dans l'assiette (D-029), réinitialisation mot de passe admin uniquement (D-030), premier admin par commande interactive (D-031), CGU versionnées et archivées (D-032), production VPS Docker Compose avec sauvegardes chiffrées et supervision (D-033), décaissements MTN en échec définitif : tentatives automatiques limitées puis traitement manuel admin (D-034).
+
+## Décisions de phase 2 à respecter
+
+- **Calendrier réel** (D-036) : dates métier `start_date`, `end_date`, `due_date` calculées en date locale `Africa/Brazzaville` et stockées en `DATE` ; horodatages techniques en UTC. Durées : 1 semaine = +7 jours ; 1 mois = +1 mois calendaire ; 3 mois = +3 mois calendaires ; 6 mois = +6 mois calendaires ; 1 an = +12 mois calendaires ; jour inexistant ramené au dernier jour du mois. Fréquence mensuelle ancrée sur le jour de début avec repli en fin de mois. Première échéance à la fin de la première période, dernière échéance exactement à `end_date`. Date de fin atteinte si `date_locale >= end_date` ; échéance en retard si `date_locale > due_date`.
+- **Objectif et limite** (D-037) : objectif entier XAF ≥ 1 000 XAF ; création refusée si la dernière échéance calculée est < 1 XAF, avec proposition `N * ceil(objectif / N)` ; maximum 10 cartes ouvertes non complètes (`active` ou `dormant`), limite configurable.
+- **Paiement et échéances** (D-038) : minimum d'un paiement = reste dû (`amount_due - amount_paid`) de l'échéance impayée la plus ancienne ; un paiement supérieur au minimum peut laisser une échéance partiellement payée. Statuts d'échéance `pending`, `partial`, `paid`. « Toutes échéances payées » = chaque échéance intégralement soldée (`amount_paid == amount_due`). Assiette des frais = `somme(amount_paid) + carried_amount`, solde crédit exclu.
+- **Statuts et dormance** (D-039) : `active`, `complete` (toutes échéances soldées, jamais dormante), `dormant` (non complète, aucun paiement confirmé depuis 1 an ; référence = dernier paiement confirmé ou date de création), `closed` et `renewed` (terminaux, aucun paiement accepté). `dormant → active` automatiquement sur paiement confirmé ou par l'admin, ou `→ complete` si le paiement solde tout. Seuls les paiements confirmés réinitialisent la dormance.
+- **Renouvellement** (D-040) : conditions = `end_date` atteinte et toutes échéances intégralement payées ; la nouvelle carte commence à la date effective du renouvellement ; même durée/fréquence ; objectif initial de référence = `target_amount - carried_amount` ; solde reporté = épargne - frais ; nouvel objectif = solde reporté + objectif initial ; échéances sur l'objectif initial ; solde crédit reporté séparément, hors objectif et hors frais. En phase 2 : domaine pur `RenewalCalculator`, table `card_renewals`, `GET /api/cards/{id}/renewal-quote` ; exécution `POST /api/cards/{id}/renew` en phase 5.
+- **CGU versionnées** (D-041) : table immuable `terms_versions` (`version` unique, `content`, `content_hash`, `effective_at`, `created_at`) ; `cards.terms_version_id` + `accepted_at` (UTC) ; `GET /api/terms/current` ; `POST /api/cards` exige la version courante (`terms_version`) et `accept_terms: true` ; renouvellement idem. Contenu `v1` à valider avant mise en production, fixture en dev/test.
 
 ## Règles de maintenance documentaire
 
@@ -44,18 +54,21 @@ Lire systématiquement, dans cet ordre :
 Ne pas les contredire sans décision utilisateur explicite :
 
 - Montants en **XAF entiers**, jamais en flottants.
+- Calendrier réel en date locale `Africa/Brazzaville` (`DATE`) : durées en mois calendaires (1 semaine = +7 jours ; 1 mois, 3 mois, 6 mois, 1 an = mois calendaires), jour inexistant ramené en fin de mois ; première échéance en fin de période, dernière échéance = `end_date` ; fin atteinte si `date_locale >= end_date`, retard si `date_locale > due_date` (D-036).
 - Durées : 1 semaine, 1 mois, 3 mois, 6 mois, 1 an.
-- Fréquences : 1 semaine → journalière ; 1 mois → journalière ou hebdomadaire ; 3/6/12 mois → journalière, hebdomadaire ou mensuelle.
-- Minimum par échéance arrondi au franc supérieur ; dernière échéance ajustée.
-- Imputation d'un paiement confirmé : échéance impayée la plus ancienne d'abord, puis échéances futures.
+- Fréquences : 1 semaine → journalière ; 1 mois → journalière ou hebdomadaire ; 3/6/12 mois → journalière, hebdomadaire ou mensuelle. `N` = jours pour journalière, `ceil(jours/7)` pour hebdomadaire, 3/6/12 pour mensuelle (D-036).
+- Objectif ≥ 1 000 XAF ; dernière échéance calculée ≥ 1 XAF ; minimum par échéance arrondi au franc supérieur et dernière échéance ajustée ; maximum 10 cartes ouvertes non complètes, configurable (D-037).
+- Imputation d'un paiement confirmé : échéance impayée la plus ancienne d'abord, puis échéances futures. Minimum d'un paiement = reste dû de l'échéance impayée la plus ancienne ; une échéance future peut être partiellement alimentée ; statuts d'échéance `pending`, `partial`, `paid` ; « toutes échéances payées » = chaque échéance intégralement soldée (D-038).
 - Trop-perçu au-delà de la dernière échéance → solde crédit **par carte**, sans frais, restitué ou reporté au renouvellement.
 - Frais :
   - carte initiale, date de fin atteinte et toutes échéances payées → 3 % ;
   - carte initiale, sinon → 3,5 % ;
   - carte renouvelée, date de fin atteinte et toutes échéances payées → 0 % ;
   - carte renouvelée, sinon → 3,5 %.
-- Renouvellement : même durée et fréquence ; nouvel objectif = solde reporté + objectif initial ; nouvelles échéances sur l'objectif initial ; solde crédit reporté.
-- Dormance après 1 an sans versement ; rappel mensuel ; carte jamais fermée automatiquement.
+  Assiette = `somme(amount_paid) + carried_amount`, solde crédit exclu ; frais arrondis au franc supérieur (D-012, D-028, D-029, D-038, D-040).
+- Renouvellement : `end_date` atteinte et toutes échéances intégralement payées ; même durée et fréquence ; nouvelle carte à la date effective du renouvellement ; nouvel objectif = solde reporté + objectif initial ; nouvelles échéances sur l'objectif initial ; solde crédit reporté séparément, hors objectif et hors frais ; ancienne carte `renewed` (D-013, D-040).
+- Statuts carte : `active`, `complete`, `dormant`, `closed`, `renewed`. Dormance après 1 an sans paiement confirmé (référence : dernier paiement confirmé ou date de création) ; `complete` jamais dormante ; `dormant` réactivée par paiement confirmé ou admin, ou passe `complete` ; `closed`/`renewed` terminaux ; rappel mensuel, jamais de fermeture automatique (D-014, D-039).
+- CGU versionnées immuables dans `terms_versions` ; création et renouvellement exigent la version courante acceptée (`terms_version` + `accept_terms: true`), `accepted_at` en UTC (D-032, D-041).
 - Téléphone = numéro de versement et de retrait, verrouillé après inscription ; modification admin uniquement, auditée.
 - Authentification : téléphone + mot de passe ; OTP SMS à l'inscription uniquement.
 - Notifications web, interface en français au MVP.
@@ -64,11 +77,11 @@ Ne pas les contredire sans décision utilisateur explicite :
 
 ## Points encore à préciser avant les phases concernées
 
-Voir `docs/DECISIONS.md` (D-022 est tranchée par D-028 à D-034) :
+Voir `docs/DECISIONS.md` (D-022 est tranchée par D-028 à D-034 ; les points de phase 2 sont tranchés par D-036 à D-041) :
 
 - fournisseur VPS, outil de supervision et rétention des sauvegardes (phase 7) ;
 - credentials réels MTN MoMo / MTN SMS et procédure de tunnel webhook (phase 3) ;
-- contenu et versions initiales des CGU (phase 2/4).
+- contenu de la version `v1` des CGU à rédiger et valider avant la mise en production ; fixture en développement/test (D-041).
 
 ## Commandes
 

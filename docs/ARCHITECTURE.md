@@ -77,46 +77,47 @@ Le code Symfony est organisé par domaine fonctionnel :
 
 - **Auth** : inscription, OTP SMS, connexion, sessions, rôles.
 - **Users** : profil, numéro verrouillé, statut.
-- **Cards** : cartes, création, clôture, renouvellement.
-- **Schedule** : génération des échéances, dates, montants, arrondis.
+- **Cards** : cartes, création, clôture, renouvellement, statuts (`active`, `complete`, `dormant`, `closed`, `renewed`).
+- **Terms** : versions des CGU, version courante, archivage des acceptations (D-041).
+- **Schedule** : génération des échéances, dates en calendrier réel, montants, arrondis.
 - **Payments** : intentions de paiement, MTN Collections, webhooks, réconciliation.
 - **Ledger** : comptes et écritures en partie double.
 - **Withdrawals** : calcul des frais, retraits, MTN Disbursements, relances.
 - **Notifications** : notifications internes, Web Push, rappels d'échéance.
 - **Admin** : back-office, actions manuelles, audit.
 
-Les règles pures (calcul d'échéances, frais, imputation, renouvellement) doivent être des services testables sans HTTP ni base de données.
+Les règles pures (calcul d'échéances, frais, imputation, renouvellement) doivent être des services testables sans HTTP ni base de données (`ScheduleCalculator`, `FeeCalculator`, `AllocationCalculator`, `RenewalCalculator`).
 
 ## 5. Flux principaux
 
 ### 5.1 Création d'une carte
 
-1. Le client choisit durée, fréquence et objectif.
-2. Le service Schedule calcule le nombre d'échéances et les montants.
-3. Une carte est créée avec `objectif`, `solde_reporté` (0 pour une carte initiale) et `montant_à_financer = objectif - solde_reporté`.
-4. Les échéances sont créées dans la même transaction SQL.
-5. La version des conditions acceptées est enregistrée avec la date d'acceptation.
+1. Le client authentifié choisit durée, fréquence et objectif, et accepte la version courante des CGU (`terms_version` + `accept_terms: true`).
+2. Le serveur valide l'objectif (≥ 1 000 XAF), la limite de 10 cartes ouvertes non complètes (`active` ou `dormant`), la dernière échéance calculée ≥ 1 XAF et le fait que `terms_version` est bien la version courante.
+3. Le service Schedule calcule les dates en date locale `Africa/Brazzaville` (calendrier réel, D-036) et les montants (arrondi au franc supérieur, dernière échéance ajustée). Si la dernière échéance calculée est nulle ou négative, la réponse peut proposer le prochain objectif valide `N * ceil(objectif / N)`.
+4. Une carte est créée avec `objectif`, `solde_reporté` (0 pour une carte initiale), `montant_à_financer = objectif - solde_reporté`, `terms_version_id`, `accepted_at` (UTC) et le statut initial `active`.
+5. Les échéances (`pending`, `partial`, `paid`) sont créées dans la même transaction SQL.
 
 ### 5.2 Paiement MTN (option A)
 
-1. Le client initie un paiement depuis la carte.
+1. Le client initie un paiement depuis la carte ; le montant doit être supérieur ou égal au reste dû de l'échéance impayée la plus ancienne (D-038).
 2. L'API crée un `payment_intent` avec une référence externe unique.
 3. Le service MTN appelle Collections pour demander le paiement.
 4. Le client valide sur son téléphone.
 5. MTN appelle le webhook.
 6. Le handler vérifie et journalise l'événement, puis, dans une transaction :
-   - marque l'intention/paiement confirmé ;
-   - impute le montant sur les échéances impayées les plus anciennes ;
+   - marque l'intention/paiement confirmé et enregistre la date du dernier paiement confirmé ;
+   - impute le montant sur les échéances dans l'ordre et met à jour leurs statuts `pending`/`partial`/`paid` ;
    - verse le surplus éventuel au solde crédit de la carte ;
-   - écrit les mouvements de grand livre ;
-   - met à jour les statuts.
+   - passe la carte `complete` si toutes les échéances sont intégralement soldées, sinon réactive une carte `dormant` en `active` ;
+   - écrit les mouvements de grand livre.
 7. Si aucun webhook n'arrive, un job de réconciliation interroge MTN et applique la même logique.
 8. Toute opération est idempotente : identifiant MTN unique et événement déjà traité détecté.
 
 ### 5.3 Clôture et retrait
 
-1. Le client demande la clôture.
-2. Le service Fees calcule l'épargne, le solde crédit, les frais et le net.
+1. Le client demande la clôture ; la carte passe au statut `closed`, terminal (D-039).
+2. Le service Fees calcule l'épargne (`somme(amount_paid) + carried_amount`), le solde crédit, les frais (D-012, D-028, D-029) et le net.
 3. Une demande de retrait est créée.
 4. Le worker appelle MTN Disbursements.
 5. Le statut est suivi par webhook et/ou polling.
@@ -125,14 +126,20 @@ Les règles pures (calcul d'échéances, frais, imputation, renouvellement) doiv
 
 ### 5.4 Renouvellement
 
-1. Le client renouvelle une carte complète arrivée à terme.
+- **Phase 2** : calcul de devis via le domaine pur `RenewalCalculator`, table `card_renewals` et `GET /api/cards/{id}/renewal-quote`.
+- **Phase 5** : exécution via `POST /api/cards/{id}/renew`.
+
+Conditions : `end_date` atteinte et toutes les échéances intégralement payées (D-038, D-040).
+
+1. Le client accepte la version courante des CGU pour la nouvelle carte.
 2. Dans une seule transaction :
-   - la carte précédente est clôturée ;
-   - les frais sont calculés ;
-   - le solde net et le solde crédit sont reportés ;
-   - une nouvelle carte est créée avec le même couple durée/fréquence et `objectif = solde_reporté + objectif initial` ;
-   - les nouvelles échéances portent sur l'objectif initial.
-3. Aucun décaissement MTN n'est déclenché.
+   - la carte précédente passe au statut `renewed` (terminal) ;
+   - les frais sont calculés sur l'assiette `somme(amount_paid) + carried_amount`, solde crédit exclu (D-012, D-028, D-029) ;
+   - le solde net (solde reporté) et le solde crédit sont reportés séparément ;
+   - une nouvelle carte est créée avec `start_date` = date effective du renouvellement, le même couple durée/fréquence et `target_amount = solde reporté + objectif initial` (objectif initial de référence = `target_amount - carried_amount` de l'ancienne carte) ;
+   - les nouvelles échéances portent sur l'objectif initial ;
+   - `card_renewals` relie l'ancienne et la nouvelle carte.
+3. Aucun décaissement MTN n'est déclenché. Un renouvellement tardif ne crée pas rétroactivement des retards.
 
 ## 6. Grand livre
 
@@ -145,11 +152,22 @@ Les règles pures (calcul d'échéances, frais, imputation, renouvellement) doiv
 
 ## 7. Modèle de données principal
 
+Les dates métier sont stockées en `DATE` (date locale `Africa/Brazzaville`) ; les horodatages techniques en UTC (D-036).
+
 ### `users`
 Identité, téléphone, mot de passe haché, téléphone vérifié, statut, dates.
 
 ### `phone_verifications`
 Code OTP haché, expiration, tentatives, date de validation.
+
+### `terms_versions`
+- `version` unique (par exemple `v1`)
+- `content`
+- `content_hash`
+- `effective_at`
+- `created_at`
+
+Table immuable : une version publiée n'est jamais modifiée ni supprimée ; toute modification crée une nouvelle version (D-041).
 
 ### `cards`
 - `user_id`
@@ -159,15 +177,15 @@ Code OTP haché, expiration, tentatives, date de validation.
 - `frequency`
 - `target_amount` (objectif total)
 - `carried_amount` (solde reporté)
-- `start_date`, `end_date`
-- `status` : active, complète, clôturée, renouvelée, dormante
-- `terms_version`, `accepted_at`
-- `is_dormant`, `dormant_at`
+- `start_date`, `end_date` (`DATE` en date locale Africa/Brazzaville)
+- `status` : `active`, `complete`, `dormant`, `closed`, `renewed`
+- `terms_version_id`, `accepted_at` (UTC)
+- `last_confirmed_payment_at` (référence de dormance ; à défaut `created_at`), `dormant_at`
 
 Le montant à financer par les échéances est `target_amount - carried_amount`.
 
 ### `installments`
-Carte, numéro d'ordre, date d'échéance, montant dû, montant payé, statut.
+Carte, numéro d'ordre, date d'échéance (`DATE` locale), montant dû, montant payé, statut (`pending`, `partial`, `paid`).
 
 ### `payment_intents`
 Carte, montant, référence externe unique, statut, expiration.
@@ -185,7 +203,7 @@ Comptes et écritures équilibrées, références vers l'objet source.
 Carte, montant brut, frais, montant net, opérateur, transaction fournisseur, statut, statut de relance.
 
 ### `card_renewals`
-Carte d'origine, nouvelle carte, solde reporté, solde crédit reporté.
+Carte d'origine, nouvelle carte, objectif initial de référence, solde reporté, solde crédit reporté, frais, date effective du renouvellement.
 
 ### `notifications`
 Utilisateur, type, payload, lu/non lu, envoyé le.
@@ -203,6 +221,7 @@ L'API est sans état : les routes protégées attendent l'en-tête `Authorizatio
 Routes publiques :
 
 - `GET /api/health`, `GET /api/health/database`
+- `GET /api/terms/current` (version courante des CGU, D-041)
 - `POST /api/auth/register`
 - `POST /api/auth/verify-otp`
 - `POST /api/auth/resend-otp`
@@ -216,13 +235,14 @@ Routes client authentifiées :
 Routes client prévues pour les phases suivantes :
 
 - `GET /api/cards`
-- `POST /api/cards`
+- `POST /api/cards` (exige `terms_version` courante et `accept_terms: true`, D-041)
 - `GET /api/cards/{id}`
 - `GET /api/cards/{id}/installments`
-- `POST /api/cards/{id}/payments`
-- `GET /api/payments/{id}`
-- `POST /api/cards/{id}/close`
-- `POST /api/cards/{id}/renew`
+- `GET /api/cards/{id}/renewal-quote` (phase 2, devis de renouvellement, D-040)
+- `POST /api/cards/{id}/payments` (phase 3)
+- `GET /api/payments/{id}` (phase 3)
+- `POST /api/cards/{id}/close` (phase 5)
+- `POST /api/cards/{id}/renew` (phase 5, exige la version courante des CGU)
 - `GET /api/notifications`
 
 Webhook prévu :

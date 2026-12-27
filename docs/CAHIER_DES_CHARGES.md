@@ -43,7 +43,7 @@ Le projet est porté par une société déclarée en République du Congo. Le ca
 
 ### 3.3 Hors périmètre initial
 
-- Paiement partiel ou retrait partiel.
+- Paiement inférieur au minimum dû (reste de l'échéance impayée la plus ancienne) ou retrait partiel. Une échéance future peut être partiellement alimentée par un paiement supérieur au minimum (D-038).
 - Prêts, intérêts, produits financiers.
 - Multi-devises et multi-langue.
 - Parrainage, scoring, offres promotionnelles.
@@ -88,16 +88,34 @@ Lors de la création, le client choisit :
 
 Le système détermine le nombre d'échéances, leur date et leur montant.
 
-Les conditions générales d'utilisation (CGU) sont versionnées et archivées ; la création d'une carte enregistre la version acceptée et sa date d'acceptation (D-032).
+Règles de validation (D-037) :
+
+- l'objectif est un entier XAF supérieur ou égal à **1 000 XAF** ;
+- la dernière échéance calculée doit être supérieure ou égale à 1 XAF ; sinon la création est refusée et l'API peut proposer le prochain montant valide `N * ceil(objectif / N)`, où `N` est le nombre d'échéances ;
+- un client peut détenir au maximum **10 cartes ouvertes non complètes** (statuts `active` ou `dormant`, D-039) ; cette limite est configurable. Les cartes `complete`, `closed` et `renewed` ne sont pas comptées.
+
+Les conditions générales d'utilisation (CGU) sont versionnées et archivées dans `terms_versions` ; la création d'une carte exige l'acceptation de la **version courante** (`terms_version` + `accept_terms: true`) et enregistre cette version ainsi que la date d'acceptation (D-032, D-041). Le contenu de la version `v1` doit être validé avant la mise en production ; une fixture peut être utilisée en développement et en test.
 
 ### 5.3 Calcul des échéances
 
+Montants :
+
 - Tous les montants sont exprimés et stockés en **entiers XAF**.
 - Le montant minimum par échéance est arrondi au franc supérieur.
-- La dernière échéance est ajustée afin que le total des échéances corresponde exactement au montant à financer.
-- Exemple : objectif de 700 XAF sur 7 jours en fréquence journalière → 7 échéances de 100 XAF.
-- Exemple d'arrondi : objectif de 700 XAF sur 30 jours → minimum calculé au franc supérieur (24 XAF) et dernière échéance ajustée.
-- La date d'échéance de la dernière période correspond à la date de fin du contrat.
+- La dernière échéance est ajustée afin que le total des échéances corresponde exactement au montant à financer (`target_amount - carried_amount`).
+- La dernière échéance doit être supérieure ou égale à 1 XAF (D-037).
+- Exemple : objectif de 1 000 XAF sur 7 jours en fréquence journalière → 6 échéances de 143 XAF et une dernière échéance ajustée à 142 XAF.
+- Exemple d'arrondi : objectif de 1 000 XAF sur un mois calendaire de 30 jours en fréquence journalière → minimum calculé au franc supérieur (34 XAF) et dernière échéance ajustée à 14 XAF.
+
+Dates (D-036) :
+
+- Les dates métier (`start_date`, `end_date`, `due_date`) sont calculées en date locale **Africa/Brazzaville** et stockées en `DATE` ; les horodatages techniques restent en UTC.
+- Durées : 1 semaine = +7 jours ; 1 mois = +1 mois calendaire ; 3 mois = +3 mois calendaires ; 6 mois = +6 mois calendaires ; 1 an = +12 mois calendaires. Un jour inexistant dans le mois cible est ramené au dernier jour du mois (31 janvier + 1 mois = 28/29 février ; 29 février + 1 an = 28 février).
+- Fréquences : journalière = +1 jour ; hebdomadaire = +7 jours ; mensuelle = +1 mois calendaire avec ancrage sur le jour de début et repli sur le dernier jour du mois si besoin.
+- La première échéance est due à la fin de la première période, jamais le jour de la création. La dernière échéance correspond exactement à `end_date`.
+- Nombre d'échéances : journalière = nombre de jours entre `start_date` et `end_date` ; hebdomadaire = `ceil(nombre_de_jours / 7)` (la dernière période peut être plus courte) ; mensuelle (3, 6 ou 12 mois) = 3, 6 ou 12.
+- La date de fin est atteinte lorsque `date_locale_aujourd_hui >= end_date` (borne incluse). Une échéance est en retard lorsque `date_locale_aujourd_hui > due_date`.
+- Un mois calendaire peut compter 28, 29, 30 ou 31 jours : une durée d'un mois n'est pas une durée fixe de 30 jours.
 
 ### 5.4 Paiement et imputation
 
@@ -106,7 +124,11 @@ Les conditions générales d'utilisation (CGU) sont versionnées et archivées ;
 - Un paiement non confirmé par MTN n'est jamais crédité.
 - Un paiement confirmé s'impute d'abord sur l'échéance impayée la plus ancienne, puis sur les échéances suivantes, y compris les échéances futures.
 - Un paiement peut donc couvrir plusieurs échéances en retard ou en avance.
-- Le montant minimum d'un paiement correspond au montant de l'échéance impayée la plus ancienne.
+- Le montant minimum d'un paiement correspond au **reste dû** de l'échéance impayée la plus ancienne (`amount_due - amount_paid`) ; un montant inférieur est refusé (D-038).
+- Un paiement supérieur ou égal au minimum s'impute sur les échéances dans l'ordre : une échéance peut être partiellement alimentée si le paiement dépasse l'échéance courante sans suffire pour la suivante. Les statuts d'échéance sont `pending`, `partial` et `paid`.
+- « Toutes échéances payées » signifie que chaque échéance est intégralement soldée (`amount_paid == amount_due`), et non seulement qu'un montant global a été versé.
+- Un paiement partiel au sens « versement inférieur au minimum dû » reste hors périmètre MVP ; une confirmation MTN inattendue inférieure au minimum sera traitée comme une anomalie en phase 3.
+- Seuls les paiements confirmés réinitialisent le compteur de dormance (D-039).
 - Si un paiement dépasse la dernière échéance, le surplus devient un **solde crédit de la carte**.
 - Un même paiement MTN ne peut jamais être crédité deux fois : idempotence obligatoire.
 - En cas de webhook absent ou retardé, un job de réconciliation interroge MTN et met à jour le paiement.
@@ -122,7 +144,7 @@ Les conditions générales d'utilisation (CGU) sont versionnées et archivées ;
 
 ### 5.6 Frais de clôture
 
-L'assiette des frais est l'épargne de la carte restituée, c'est-à-dire les échéances payées, y compris le solde reporté d'un renouvellement. Le solde crédit est exclu de l'assiette.
+L'assiette des frais est l'épargne de la carte restituée : `somme(amount_paid des échéances) + carried_amount` (solde reporté d'un renouvellement). Les montants partiellement imputés sur une échéance font partie de l'assiette. Le solde crédit est exclu de l'assiette (D-029, D-038, D-040).
 
 | Type de carte | Situation | Frais |
 |---|---|---|
@@ -132,7 +154,7 @@ L'assiette des frais est l'épargne de la carte restituée, c'est-à-dire les é
 | Renouvelée | Date de fin atteinte **et** toutes les échéances payées | 0 % |
 | Renouvelée | Sinon : clôture avant terme ou échéances incomplètes | 3,5 % |
 
-Règle d'interprétation : payer toutes les échéances avant la date de fin ne suffit pas à obtenir le taux normal. Il faut également que la date de fin soit atteinte.
+Règle d'interprétation : payer toutes les échéances avant la date de fin ne suffit pas à obtenir le taux normal. Il faut également que la date de fin soit atteinte. « Toutes échéances payées » signifie que chaque échéance est intégralement soldée (`amount_paid == amount_due`), et non seulement qu'un montant global a été versé (D-038).
 
 Règles complémentaires validées (D-028 et D-029) :
 
@@ -143,36 +165,53 @@ Règles complémentaires validées (D-028 et D-029) :
 
 - Le client peut demander la clôture à tout moment.
 - Le système calcule l'épargne, le solde crédit, les frais et le montant net.
+- La carte passe au statut `closed`, terminal : aucun paiement n'est plus accepté (D-039).
 - Le retrait est envoyé sur le numéro MTN du client via l'API MTN Disbursements.
 - Le décaissement est automatisé, avec suivi de statut, relance en cas d'échec et traitement manuel par l'administrateur si nécessaire.
 - Le client reçoit une notification du statut.
 
 ### 5.8 Renouvellement
 
-Le renouvellement est possible lorsque la date de fin est atteinte et que toutes les échéances sont payées.
+Le renouvellement est possible lorsque la date de fin est atteinte et que **toutes les échéances sont intégralement payées** (`amount_paid == amount_due`, D-038).
 
-- Les frais applicables à la carte initiale sont déduits au moment du renouvellement.
+En phase 2, le calcul est exposé sous forme de devis (`GET /api/cards/{id}/renewal-quote`) et la table `card_renewals` est créée ; l'exécution réelle (`POST /api/cards/{id}/renew`) est livrée en phase 5 avec les clôtures et le grand livre (D-040).
+
+- Les frais applicables à la carte sont calculés sur l'assiette `somme(amount_paid) + carried_amount`, solde crédit exclu, et déduits au moment du renouvellement.
 - Le solde net devient le solde reporté de la nouvelle carte.
 - La nouvelle carte conserve la durée et la fréquence d'origine.
-- Le nouvel objectif est égal à : **solde reporté + objectif initial**.
-- Les nouvelles échéances portent sur la différence, c'est-à-dire l'objectif initial.
-- Le solde crédit éventuel est reporté sur la nouvelle carte.
+- La nouvelle carte commence à la **date effective du renouvellement** (date locale), et non à l'ancienne date de fin, pour éviter des échéances immédiatement en retard.
+- Le nouvel objectif est égal à : **solde reporté + objectif initial** (où l'objectif initial de référence est `target_amount - carried_amount` de l'ancienne carte).
+- Les nouvelles échéances portent sur l'objectif initial.
+- Le solde crédit éventuel est reporté sur la nouvelle carte, séparément, hors objectif et hors frais.
+- L'ancienne carte passe au statut `renewed` (terminal) et la nouvelle carte exige l'acceptation de la version courante des CGU.
 
 Exemple :
 
-1. Carte initiale : objectif 700 XAF, 7 jours, fréquence journalière.
-2. À l'échéance, 3 % = 21 XAF. Solde net reporté = 679 XAF.
-3. Nouvelle carte : objectif = 679 + 700 = 1 379 XAF ; nouvelles échéances pour 700 XAF.
-4. Au renouvellement suivant, si la carte renouvelée est complète et arrivée à terme : 0 % de frais ; solde reporté = 1 379 XAF ; nouvel objectif = 1 379 + 700 = 2 079 XAF.
+1. Carte initiale : objectif 1 000 XAF, 7 jours, fréquence journalière.
+2. À l'échéance, 3 % = 30 XAF. Solde net reporté = 970 XAF.
+3. Nouvelle carte : objectif = 970 + 1 000 = 1 970 XAF ; nouvelles échéances pour 1 000 XAF.
+4. Au renouvellement suivant, si la carte renouvelée est complète et arrivée à terme : 0 % de frais ; solde reporté = 1 970 XAF ; nouvel objectif = 1 970 + 1 000 = 2 970 XAF.
 
 ### 5.9 Dormance et notifications
 
 - Notifications web : rappel d'échéance à la fréquence de la carte, confirmation de paiement, carte complète, arrivée à terme, passage en dormant, statut de retrait.
-- Après **1 an sans versement**, la carte passe en statut dormant.
-- En dormant : rappel mensuel, carte toujours ouverte, aucune clôture automatique.
-- L'administrateur peut relancer ou réactiver manuellement.
 - Interface uniquement en français au MVP.
 - Notifications web via PWA et centre de notifications intégré ; SMS de rappel en V2.
+
+Machine d'états des cartes (D-039) :
+
+- `active` : carte ouverte avec au moins une échéance non entièrement payée ;
+- `complete` : toutes les échéances sont intégralement payées, même avant la date de fin ; une carte `complete` reste ouverte, peut être clôturée ou renouvelée selon les conditions de frais, et ne devient jamais `dormant` ;
+- `dormant` : carte non complète sans paiement confirmé depuis 1 an ; la référence est la date du dernier paiement confirmé, ou la date de création si aucun paiement n'a eu lieu ;
+- `closed` : carte clôturée après retrait, statut terminal ;
+- `renewed` : carte remplacée par une nouvelle carte, statut terminal.
+
+Règles de dormance :
+
+- Le passage en dormant intervient lorsque `date_locale_aujourd_hui >= référence + 1 an`. Seuls les paiements **confirmés** remettent le compteur à zéro.
+- En dormant : rappel mensuel, carte toujours ouverte, aucune clôture automatique.
+- Une carte `dormant` redevient `active` automatiquement à la réception d'un paiement confirmé (ou passe à `complete` si ce paiement solde toutes les échéances), ou peut être réactivée manuellement par l'administrateur.
+- `closed` et `renewed` sont terminaux : aucun paiement n'est accepté.
 
 ### 5.10 Administration
 
@@ -189,7 +228,7 @@ Exemple :
 - Capacité initiale : 500 clients, extensible sans refonte.
 - Intégrité financière et traçabilité prioritaires.
 - Montants en XAF entiers, jamais en nombres flottants.
-- Dates affichées en heure d'Afrique/Brazzaville, stockage en UTC.
+- Dates métier calculées et affichées en date locale Africa/Brazzaville et stockées en `DATE` ; horodatages techniques stockés en UTC (D-036).
 - Journal d'audit, sauvegardes chiffrées, restauration testée.
 - Tests automatisés sur toutes les règles d'argent.
 - Code maintenable par un développeur seul, documentation à jour.
@@ -223,15 +262,18 @@ Voir [`ARCHITECTURE.md`](ARCHITECTURE.md) pour le détail.
 ## 9. Critères d'acceptation clés
 
 - Un client peut s'inscrire, vérifier son numéro par OTP et se connecter.
-- Un client peut créer plusieurs cartes indépendantes avec durée, fréquence et objectif.
-- Les échéances et montants correspondent aux règles d'arrondi.
+- Un client peut créer plusieurs cartes indépendantes avec durée, fréquence et objectif, dans la limite de 10 cartes ouvertes non complètes ; l'objectif minimum est de 1 000 XAF et la dernière échéance calculée doit être ≥ 1 XAF.
+- Les CGU courantes sont acceptées explicitement et la version acceptée est archivée avec la date d'acceptation.
+- Les échéances et montants correspondent au calendrier réel Africa/Brazzaville (fins de mois et années bissextiles incluses) et aux règles d'arrondi.
+- Un paiement inférieur au reste dû de l'échéance impayée la plus ancienne est refusé ; l'imputation peut laisser une échéance partiellement payée (`pending`, `partial`, `paid`).
 - Un paiement MTN confirmé est imputé une seule fois, dans le bon ordre.
 - Un paiement non confirmé n'est jamais crédité.
 - Un trop-perçu au-delà de la dernière échéance devient un solde crédit.
-- Les frais de clôture respectent le tableau validé.
-- Un renouvellement reporte le solde net et calcule le nouvel objectif correctement.
+- Les frais de clôture respectent le tableau validé et l'assiette `somme(amount_paid) + carried_amount`, solde crédit exclu.
+- Les statuts de carte `active`, `complete`, `dormant`, `closed`, `renewed` respectent la machine d'états ; une carte complète ne devient jamais dormante et une carte dormante est réactivée par un paiement confirmé ou par l'admin.
+- Un renouvellement exige la date de fin atteinte et toutes échéances intégralement payées ; la nouvelle carte démarre à la date effective, reporte le solde net et le solde crédit séparément et calcule le nouvel objectif correctement.
 - Un retrait est déclenché via MTN Disbursements et son statut est suivi.
-- Une carte sans versement pendant 1 an devient dormante sans être fermée.
+- Une carte non complète sans paiement confirmé pendant 1 an devient dormante sans être fermée.
 - L'admin peut consulter, réconcilier, relancer et auditer les actions.
 - Les tests des règles financières passent.
 
