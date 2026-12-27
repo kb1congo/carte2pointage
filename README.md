@@ -49,11 +49,11 @@ Projet porté par une société déclarée en République du Congo. Le MVP déma
   - carte renouvelée, sinon : **3,5 %**.
 - Les frais sont arrondis au franc supérieur ; l'assiette inclut le solde reporté d'un renouvellement (hors solde crédit).
 - Le renouvellement conserve durée et fréquence ; nouvel objectif = solde reporté + objectif initial.
-- Dates calculées en calendrier réel sur `Africa/Brazzaville` : mois calendaires, fin de mois ramenée au dernier jour, première échéance en fin de période, dernière échéance à la date de fin (D-036).
-- Objectif minimum 1 000 XAF ; dernière échéance calculée ≥ 1 XAF ; 10 cartes ouvertes non complètes maximum (D-037).
-- Minimum d'un paiement = reste dû de l'échéance impayée la plus ancienne ; une échéance future peut être partiellement alimentée ; statuts `pending`, `partial`, `paid` (D-038).
-- Statuts de carte `active`, `complete`, `dormant`, `closed`, `renewed` ; la dormance se mesure depuis le dernier paiement confirmé ou la date de création ; une carte complète ne devient jamais dormante (D-039).
-- Renouvellement : la nouvelle carte démarre à la date effective, avec les mêmes durée/fréquence ; solde crédit reporté séparément (D-040).
+- Dates calculées en calendrier réel sur `Africa/Brazzaville` : mois calendaires, fin de mois ramenée au dernier jour, semaines incomplètes gérées, première échéance en fin de période, dernière échéance à la date de fin (D-036).
+- Objectif minimum 1 000 XAF (1 semaine) ou 5 000 XAF (durée supérieure), minimums configurables ; toutes les échéances ont le même montant fixe `ceil(objectif demandé / N)`, l'objectif final ajusté est affiché et accepté explicitement ; 10 cartes ouvertes non complètes maximum, configurable (D-037).
+- Minimum d'un paiement = reste dû de l'échéance impayée la plus ancienne ; une échéance future peut être partiellement alimentée ; statuts `pending`, `partial`, `paid` ; une carte `complete` refuse tout nouveau paiement (D-038).
+- Statuts de carte `active`, `complete`, `dormant`, `closed`, `renewed` ; la dormance se mesure depuis le dernier paiement confirmé ou la date de création ; une carte complète ne devient jamais dormante ; clôture immédiate à la demande (D-039).
+- Renouvellement : carte complète et date de fin atteinte ; la nouvelle carte démarre à la date effective, avec les mêmes durée/fréquence et le même montant d'échéance ; nouvel objectif = solde reporté + objectif de référence ; solde crédit reporté séparément (D-040).
 - CGU versionnées immuables ; création et renouvellement exigent l'acceptation de la version courante (D-041).
 - Après 1 an sans versement confirmé, une carte non complète passe en dormant ; elle reste ouverte et un rappel mensuel est envoyé.
 - Le numéro de téléphone est verrouillé après inscription ; seul l'admin peut le modifier, avec audit.

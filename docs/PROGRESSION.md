@@ -7,7 +7,7 @@
 
 - **Dernière mise à jour** : 2026-12-27
 - **Phase courante** : Phase 2 — Cartes (prête à démarrer ; règles métier tranchées par D-036 à D-041)
-- **Statut** : phase 1 terminée et validée par la CI GitHub Actions le 2026-12-27 (dépôt Git dédié `kb1congo/carte2pointage`) ; règles métier de la phase 2 documentées, aucun code de phase 2 commencé.
+- **Statut** : phase 1 terminée et validée par la CI GitHub Actions le 2026-12-27 (dépôt Git dédié `kb1congo/carte2pointage`) ; règles métier de la phase 2 consolidées et documentées (D-036 à D-041 révisées : échéances fixes, objectif final accepté, minimums et plafond configurables dans `card_settings`), aucun code de phase 2 commencé.
 - **Prochaine action** : implémenter la phase 2 en commençant par les règles pures testables sans HTTP ni base de données (échéances, frais, imputation, renouvellement).
 
 ## Phases
@@ -51,12 +51,12 @@
 
 ## En cours
 
-- Règles métier de la phase 2 tranchées et documentées le 2026-12-27 (D-036 à D-041) ; aucun code de phase 2 commencé. La phase 1 est clôturée (dépôt Git dédié lié et CI GitHub Actions verte).
+- Règles métier de la phase 2 consolidées et documentées le 2026-12-27 (D-036 à D-041) ; aucun code de phase 2 commencé. La phase 1 est clôturée (dépôt Git dédié lié et CI GitHub Actions verte).
 
 ## Prochaines actions
 
-1. Phase 2 — Cartes : implémenter d'abord les règles pures testables sans HTTP ni base (`ScheduleCalculator`, `FeeCalculator`, `AllocationCalculator`, `RenewalCalculator`) en respectant D-036 à D-040, avec tests unitaires sur les fins de mois, années bissextiles, fuseau Africa/Brazzaville, arrondis, imputation partielle, frais et report de renouvellement.
-2. Phase 2 — Cartes : ajouter les entités et migrations (`terms_versions`, `cards`, `installments`, `card_renewals`), les services applicatifs, les API (`GET /api/terms/current`, `POST/GET /api/cards`, échéances, `GET /api/cards/{id}/renewal-quote`) et la grille de pointage, avec fixtures CGU de développement/test.
+1. Phase 2 — Cartes : implémenter d'abord les règles pures testables sans HTTP ni base (`ScheduleCalculator`, `FeeCalculator`, `AllocationCalculator`, `RenewalCalculator`) en respectant D-036 à D-040, avec tests unitaires sur les fins de mois, années bissextiles, semaines incomplètes, fuseau Africa/Brazzaville, montants fixes et objectif final ajusté, imputation partielle, frais et report de renouvellement.
+2. Phase 2 — Cartes : ajouter les entités et migrations (`terms_versions`, `card_settings`, `cards`, `installments`, `card_renewals`), les services applicatifs (dont `CardSettingsProvider`), les API (`GET /api/terms/current`, `POST /api/cards/quote`, `POST/GET /api/cards`, échéances, `GET /api/cards/{id}/renewal-quote`), l'écran EasyAdmin « Paramètres des cartes » en modification seule et la grille de pointage, avec fixtures CGU et paramètres de développement/test.
 3. Phase 3 — Paiements : obtenir les credentials MTN MoMo et la procédure de tunnel webhook, puis implémenter la demande de paiement, le webhook et la réconciliation.
 4. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
 
@@ -121,6 +121,17 @@
 - Décisions ajoutées : D-036 (calendrier réel, dates locales Africa/Brazzaville, mois calendaires, échéances de fin de période), D-037 (objectif minimum 1 000 XAF, dernière échéance ≥ 1 XAF, limite de 10 cartes ouvertes non complètes), D-038 (paiement minimum, échéances partielles, assiette des frais), D-039 (machine d'états et dormance), D-040 (périmètre du renouvellement en phase 2, date de début et report), D-041 (CGU versionnées et validation de la version courante).
 - Documentation alignée : `CAHIER_DES_CHARGES.md`, `ARCHITECTURE.md`, `AGENTS.md`, `README.md` et `PROGRESSION.md`.
 - Aucun code de phase 2 écrit ; aucun blocage pour démarrer la phase 2. Seul le contenu de la version `v1` des CGU reste à valider avant la mise en production (fixture en dev/test).
+
+### 2026-12-27 — Consolidation des décisions D-036 à D-041
+
+- Révision de D-037 (remplace D-008, conservée avec statut `Remplacée par D-037`) : montant fixe identique par échéance `ceil(objectif demandé / N)`, objectif final ajusté `montant × N` affiché et accepté explicitement (`accept_adjusted_target`, devis `POST /api/cards/quote`), traçabilité `requested_target_amount`/`installment_count`/`installment_amount`/`base_target_amount`/`carried_amount`/`target_amount`, minimums 1 000 XAF (1 semaine) et 5 000 XAF (durée supérieure) configurables dans `card_settings`, plafond de cartes configurable.
+- Précisions D-036 : nombres d'échéances par durée/fréquence, périodes hebdomadaires incomplètes, calcul mensuel anti-dérive ancré sur `start_date`, exemples de repli fin de mois et année bissextile.
+- Renforcement D-038 : refus des paiements sur carte `complete`, idempotence (unicité transaction/intention/événement webhook, service de confirmation partagé, transaction atomique), invariants comptables, quarantaine des confirmations incohérentes, assiette avec `carried_amount` compté une seule fois (D-029 maintenue).
+- Précisions D-039 : table des transitions, clôture immédiate dès l'acceptation (retrait suivi séparément), réactivation administrative avec remise à zéro tracée de la référence de dormance, calcul de « 1 an » en mois calendaires.
+- Précisions D-040 : conditions (statut `complete`, date de fin atteinte, CGU courantes), formules `base_new`/`carried_new`/`target_new`, exemple financier complet avec solde crédit et deuxième renouvellement, plafond applicable et minimums non bloquants.
+- Précisions D-041 : publication immédiate en MVP, version courante = `effective_at` le plus récent ≤ maintenant, immuabilité applicative et PostgreSQL, contrôle transactionnel à la création et au renouvellement.
+- Documentation alignée : `DECISIONS.md`, `CAHIER_DES_CHARGES.md`, `ARCHITECTURE.md`, `AGENTS.md`, `README.md`, `PROGRESSION.md`.
+- Décisions validées par l'utilisateur (recommandations des points d'arbitrage acceptées) ; aucun code modifié.
 
 ## Modèle de mise à jour
 
