@@ -2,8 +2,8 @@
 
 ## Périmètre
 
-- Ce dépôt contient le projet **Carte de Pointage** dans `/mnt/d/Projets/carte2pointage/`.
-- Le dépôt Git parent contient aussi d'autres projets (`whatsapp-gateway`, `whatsapp-personal-gateway`, `Tiktok`). **Ne pas les modifier** sans demande explicite.
+- Le projet **Carte de Pointage** est un dépôt Git autonome dans `/mnt/d/Projets/carte2pointage/` (remote `origin` : `https://github.com/kb1congo/carte2pointage.git`).
+- Le dossier parent `/mnt/d/Projets` contient aussi d'autres projets (`whatsapp-gateway`, `whatsapp-personal-gateway`, `Tiktok`) dans un autre dépôt Git. **Ne pas les modifier** sans demande explicite ; `carte2pointage/` est ignoré localement dans le dépôt parent via `.git/info/exclude`.
 - Les documents et échanges du projet sont en **français**.
 
 ## À lire avant de travailler
@@ -18,7 +18,7 @@ Lire systématiquement, dans cet ordre :
 ## État du projet
 
 - Phase 0 terminée : cadrage et documentation.
-- Phase 1 terminée localement (CI à confirmer au premier push) : `compose.yaml`, Dockerfiles et `infra/docker/postgres/init-test-db.sh` créés ; `backend/` opérationnel (Symfony 7.4, entités `users`/`phone_verifications`/`audit_logs`, migration, auth JWT, OTP SMS journal, rate limiting, EasyAdmin, commande `app:create-admin`, tests PHPUnit au vert) ; `frontend/` initialisé (squelette React/Vite/TS, Vitest, build OK) ; workflow CI racine `../.github/workflows/carte2pointage-ci.yml` créé.
+- Phase 1 terminée et CI GitHub Actions validée le 2026-12-27 : `compose.yaml`, Dockerfiles et `infra/docker/postgres/init-test-db.sh` créés ; `backend/` opérationnel (Symfony 7.4, entités `users`/`phone_verifications`/`audit_logs`, migration, auth JWT, OTP SMS journal, rate limiting, EasyAdmin, commande `app:create-admin`, tests PHPUnit au vert) ; `frontend/` initialisé (squelette React/Vite/TS, Vitest, build OK) ; workflow CI `.github/workflows/ci.yml` dans le dépôt dédié.
 - Stack retenue : Symfony 7.4 LTS + PHP 8.4, PostgreSQL, Redis, Symfony Messenger, React + Vite + TypeScript PWA, EasyAdmin, Nginx, Docker Compose.
 - Node.js ne tourne pas en production : il sert uniquement au build/dev du frontend.
 
@@ -26,7 +26,7 @@ Lire systématiquement, dans cet ordre :
 
 - API sans état par JWT `Bearer` signé HS256, stocké dans `localStorage` côté navigateur (D-024) ; risque XSS accepté explicitement, mitigations CSP/échappement exigées. EasyAdmin garde cookie de session + CSRF.
 - SMS : `SmsSenderInterface` avec `LogSmsSender` en dev (`SMS_DRIVER=log`) et `MtnSmsSender` (`SMS_DRIVER=mtn`, obligatoire en prod) (D-025).
-- CI dans `/mnt/d/Projets/.github/workflows/carte2pointage-ci.yml`, filtre `carte2pointage/**` (seul fichier autorisé hors de `carte2pointage/`) (D-026).
+- CI dans `.github/workflows/ci.yml` du dépôt dédié `carte2pointage`, filtre `backend/**`, `frontend/**` et `.github/workflows/**` (D-035, remplace D-026).
 - Frontend phase 1 : squelette uniquement, sans écrans d'auth définitifs (D-027).
 - D-022 tranchée : frais arrondis au franc supérieur (D-028), solde reporté inclus dans l'assiette (D-029), réinitialisation mot de passe admin uniquement (D-030), premier admin par commande interactive (D-031), CGU versionnées et archivées (D-032), production VPS Docker Compose avec sauvegardes chiffrées et supervision (D-033), décaissements MTN en échec définitif : tentatives automatiques limitées puis traitement manuel admin (D-034).
 

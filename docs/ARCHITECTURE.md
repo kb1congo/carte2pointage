@@ -392,7 +392,7 @@ carte2pointage/
 
 Les dossiers de domaine prévus (`Domain/`, `Service/Payment`, `Service/Ledger`, `Service/Withdrawal`, `Service/Notification`, `Provider/Mtn`, `Message/`, `MessageHandler/`, `tests/Unit`, `tests/Integration`) seront créés avec les phases 2 à 6 ; côté frontend, les dossiers `features/`, `components/` et `lib/` seront ajoutés en phase 4.
 
-Le workflow CI est placé à la racine du dépôt Git parent, dans `.github/workflows/carte2pointage-ci.yml`, avec un filtre de chemins `carte2pointage/**` (D-026).
+Le workflow CI est placé à la racine du dépôt Git dédié `carte2pointage`, dans `.github/workflows/ci.yml`, avec un filtre de chemins `backend/**`, `frontend/**` et `.github/workflows/**` (D-035, qui remplace D-026).
 
 ## 12. Environnement local
 

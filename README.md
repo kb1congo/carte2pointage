@@ -4,7 +4,7 @@ Application web mobile-first d'épargne numérique reposant sur des contrats app
 
 Projet porté par une société déclarée en République du Congo. Le MVP démarre avec **MTN MoMo** ; Airtel Money est prévu ensuite.
 
-> **Statut du projet** : phase 1 (socle) terminée localement (CI à valider au premier push). Le socle Docker, Symfony 7.4/PHP 8.4, PostgreSQL, Redis, l'authentification API JWT, l'OTP SMS en mode journal, EasyAdmin et le squelette React/Vite sont en place et testés. Les règles financières (cartes, échéances, paiements) arrivent en phase 2.
+> **Statut du projet** : phase 1 (socle) terminée et validée par la CI GitHub Actions le 2026-12-27 sur le dépôt dédié `kb1congo/carte2pointage`. Le socle Docker, Symfony 7.4/PHP 8.4, PostgreSQL, Redis, l'authentification API JWT, l'OTP SMS en mode journal, EasyAdmin et le squelette React/Vite sont en place et testés. Les règles financières (cartes, échéances, paiements) arrivent en phase 2.
 
 ## Objectifs
 
@@ -72,6 +72,9 @@ carte2pointage/
   README.md
   compose.yaml            # orchestration Docker locale
   .env.example
+  .github/
+    workflows/
+      ci.yml                # CI GitHub Actions (backend + frontend)
   docs/
     CAHIER_DES_CHARGES.md
     ARCHITECTURE.md
@@ -86,7 +89,7 @@ carte2pointage/
       postgres/
 ```
 
-Le workflow CI est à la racine du dépôt Git parent : `.github/workflows/carte2pointage-ci.yml` (déclenché sur `carte2pointage/**`).
+Le workflow CI est dans `.github/workflows/ci.yml` du dépôt Git dédié `kb1congo/carte2pointage` (déclenché sur `backend/**`, `frontend/**` et `.github/workflows/**`).
 
 ## Documentation
 
@@ -110,7 +113,7 @@ Depuis la racine `carte2pointage/` :
 
 ```bash
 cp .env.example .env
-# Modifier les secrets dans .env (APP_SECRET, JWT_SECRET) ;
+# Modifier les secrets dans .env (APP_SECRET, JWT_SECRET d'au moins 32 octets) ;
 # si POSTGRES_PASSWORD est modifié, reporter le même mot de passe dans DATABASE_URL.
 docker compose up -d --build postgres redis php frontend nginx
 docker compose exec php composer install
@@ -139,7 +142,7 @@ Comptes de test en développement : aucun compte par défaut. Créer un client v
 
 - `APP_ENV`, `APP_DEBUG`, `APP_SECRET` (valeurs transmises aux conteneurs par `.env`)
 - `HTTP_PORT` (port HTTP local exposé par Nginx, `8080` par défaut)
-- `JWT_SECRET`, `JWT_TTL` (durée du jeton en secondes)
+- `JWT_SECRET` (au moins 32 octets pour HS256), `JWT_TTL` (durée du jeton en secondes)
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL` (garder le mot de passe cohérent avec `DATABASE_URL`)
 - `MESSENGER_TRANSPORT_DSN`, `REDIS_URL`
 - `SMS_DRIVER=log|mtn`, `MTN_SMS_API_URL`, `MTN_SMS_API_KEY`, `MTN_SMS_SENDER_ID`

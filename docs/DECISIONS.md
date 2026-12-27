@@ -247,7 +247,7 @@
 ## D-026 — CI GitHub Actions à la racine du dépôt parent
 
 - **Date** : 2026-12-26
-- **Statut** : Acceptée
+- **Statut** : Remplacée par D-035 (2026-12-27)
 - **Contexte** : Le dépôt Git parent contient plusieurs projets indépendants ; la CI ne doit pas être déclenchée par les autres projets.
 - **Décision** : Placer le workflow dans `/mnt/d/Projets/.github/workflows/carte2pointage-ci.yml`, déclenché sur les chemins `carte2pointage/**` et le workflow lui-même. Le job backend utilise PHP 8.4, PostgreSQL 17, Redis 7, les migrations Doctrine et PHPUnit ; le job frontend utilise Node.js 24, le build TypeScript/Vite et Vitest.
 - **Conséquences** : Les autres projets du dépôt parent ne sont pas modifiés. Le workflow est le seul fichier ajouté hors de `carte2pointage/`.
@@ -315,6 +315,14 @@
 - **Contexte** : Point 7 de D-022.
 - **Décision** : Un décaissement MTN en échec définitif fait l'objet de tentatives automatiques limitées, puis d'un traitement manuel par l'administrateur.
 - **Conséquences** : Le retrait ne reste pas bloqué indéfiniment en file automatique ; l'admin dispose d'une action de relance/traitement tracée dans l'audit.
+
+## D-035 — Dépôt Git dédié et workflow CI à la racine du projet
+
+- **Date** : 2026-12-27
+- **Statut** : Acceptée
+- **Contexte** : Le projet était développé dans un sous-dossier du dépôt Git parent partagé avec d'autres applications. Il dispose désormais de son propre dépôt distant GitHub `carte2pointage`, afin d'isoler son historique, ses branches et sa CI.
+- **Décision** : Le dossier `carte2pointage/` est un dépôt Git autonome dont le remote `origin` est `https://github.com/kb1congo/carte2pointage.git`, sur la branche `main`. Le workflow CI est déplacé dans `.github/workflows/ci.yml` à la racine de ce dépôt, avec un filtre de chemins `backend/**`, `frontend/**` et `.github/workflows/**`, et des `working-directory` relatifs à la racine du projet. Le dossier est ignoré localement dans le dépôt parent via `/mnt/d/Projets/.git/info/exclude`.
+- **Conséquences** : D-026 est remplacée. Le workflow ne dépend plus de l'arborescence `carte2pointage/` du dépôt parent ; les autres projets du dossier parent restent hors du dépôt `carte2pointage`. Le secret JWT de test de la CI doit compter au moins 32 octets pour HS256 (`firebase/php-jwt` v7).
 
 ---
 
