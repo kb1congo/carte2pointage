@@ -19,7 +19,7 @@ Lire systématiquement, dans cet ordre :
 
 - Phase 0 terminée : cadrage et documentation.
 - Phase 1 terminée et CI GitHub Actions validée le 2026-12-27 : `compose.yaml`, Dockerfiles et `infra/docker/postgres/init-test-db.sh` créés ; `backend/` opérationnel (Symfony 7.4, entités `users`/`phone_verifications`/`audit_logs`, migration, auth JWT, OTP SMS journal, rate limiting, EasyAdmin, commande `app:create-admin`, tests PHPUnit au vert) ; `frontend/` initialisé (squelette React/Vite/TS, Vitest, build OK) ; workflow CI `.github/workflows/ci.yml` dans le dépôt dédié.
-- Phase 2 — Cartes : règles métier tranchées et documentées (D-036 à D-041) ; implémentation à démarrer par le domaine pur testable (échéances, frais, imputation, renouvellement), puis entités/migration, services et API.
+- Phase 2 terminée localement le 2026-12-27 : domaine pur `Domain/Card` (échéances, devis, frais, imputation, renouvellement) testé unitairement ; entités/migrations `card_settings`, `terms_versions` (immuabilité applicative + trigger PostgreSQL), `cards`, `installments`, `card_renewals` ; services `CardSettingsProvider`, `TermsService`, `CardService`, `DevDataSeeder` ; API `GET /api/terms/current` (public), `POST /api/cards/quote`, `POST/GET /api/cards`, `GET /api/cards/{id}`, `GET /api/cards/{id}/installments`, `GET /api/cards/{id}/renewal-quote` ; EasyAdmin « Paramètres des cartes » (modification seule, audit) et « CGU » (création seule) ; commande `app:seed-dev` (fixture CGU `v1` et paramètres par défaut, interdite en production) ; 62 tests PHPUnit / 346 assertions, frontend inchangé (1 test Vitest, build OK).
 - Stack retenue : Symfony 7.4 LTS + PHP 8.4, PostgreSQL, Redis, Symfony Messenger, React + Vite + TypeScript PWA, EasyAdmin, Nginx, Docker Compose.
 - Node.js ne tourne pas en production : il sert uniquement au build/dev du frontend.
 
@@ -92,6 +92,7 @@ cp .env.example .env
 docker compose up -d --build postgres redis php frontend nginx
 docker compose exec php composer install
 docker compose exec php php bin/console doctrine:migrations:migrate --no-interaction
+docker compose exec php php bin/console app:seed-dev
 docker compose up -d
 docker compose exec php php bin/console app:create-admin
 ```
@@ -104,7 +105,7 @@ docker compose exec frontend npm test
 docker compose exec frontend npm run build
 ```
 
-`backend/tests/bootstrap.php` force `APP_ENV=test` et dérive la base `_test` depuis `DATABASE_URL` ; `services_test.yaml` remplace le sender SMS par `RecordingSmsSender` et `rate_limiter_test` isole les limiteurs entre tests. Dernière validation : 11 tests PHPUnit / 59 assertions, 1 test Vitest, build TypeScript/Vite OK.
+`backend/tests/bootstrap.php` force `APP_ENV=test` et dérive la base `_test` depuis `DATABASE_URL` ; `services_test.yaml` remplace le sender SMS par `RecordingSmsSender` et `rate_limiter_test` isole les limiteurs entre tests. Dernière validation : 62 tests PHPUnit / 346 assertions, 1 test Vitest, build TypeScript/Vite OK.
 
 Docker CLI sous WSL : utiliser `/mnt/c/Program Files/Docker/Docker/resources/bin/docker.exe` depuis un workdir WSL, ou `docker` si intégration WSL active. Les conteneurs s'exécutent via Docker Desktop Windows.
 

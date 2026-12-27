@@ -42,3 +42,7 @@ services:
             $verifyOtpLimiter: '@limiter.auth_verify_otp'
             $loginLimiter: '@limiter.auth_login'
             $resendOtpLimiter: '@limiter.auth_resend_otp'
+
+    App\Command\SeedDevDataCommand:
+        arguments:
+            $appEnv: '%kernel.environment%'

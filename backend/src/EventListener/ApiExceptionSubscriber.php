@@ -30,6 +30,9 @@ final class ApiExceptionSubscriber implements EventSubscriberInterface
 
         if ($exception instanceof ApiException) {
             $payload = ['error' => $exception->getMessage()];
+            if (null !== $exception->errorCode) {
+                $payload['code'] = $exception->errorCode;
+            }
             if ([] !== $exception->details) {
                 $payload['details'] = $exception->details;
             }

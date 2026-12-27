@@ -6,9 +6,9 @@
 ## État actuel
 
 - **Dernière mise à jour** : 2026-12-27
-- **Phase courante** : Phase 2 — Cartes (prête à démarrer ; règles métier tranchées par D-036 à D-041)
-- **Statut** : phase 1 terminée et validée par la CI GitHub Actions le 2026-12-27 (dépôt Git dédié `kb1congo/carte2pointage`) ; règles métier de la phase 2 consolidées et documentées (D-036 à D-041 révisées : échéances fixes, objectif final accepté, minimums et plafond configurables dans `card_settings`), aucun code de phase 2 commencé.
-- **Prochaine action** : implémenter la phase 2 en commençant par les règles pures testables sans HTTP ni base de données (échéances, frais, imputation, renouvellement).
+- **Phase courante** : Phase 2 — Cartes (livrée localement ; en attente de commit/push et de validation CI)
+- **Statut** : phase 1 terminée et validée par la CI GitHub Actions le 2026-12-27 (dépôt Git dédié `kb1congo/carte2pointage`) ; phase 2 terminée localement le 2026-12-27 (domaine pur, entités/migrations, services, API, administration, fixtures, tests : 62 tests PHPUnit / 346 assertions, 1 test Vitest, build frontend OK).
+- **Prochaine action** : commiter et pousser la phase 2 pour valider la CI, puis démarrer la phase 3 (paiements MTN MoMo) dès que les credentials MTN et le tunnel webhook sont disponibles.
 
 ## Phases
 
@@ -16,7 +16,7 @@
 |---|---|---|---|
 | 0. Cadrage | Terminée (documentation) | 2026-12-26 | Cahier des charges, architecture et décisions rédigés |
 | 1. Socle | Terminée (CI validée le 2026-12-27) | 2026-12-26 | Docker, Symfony, PostgreSQL, Redis, auth JWT, OTP SMS journal, EasyAdmin, React/Vite, tests, CI |
-| 2. Cartes | Prête à démarrer (règles tranchées par D-036 à D-041) | — | Domaine pur, entités/migration, API, grille, CGU, devis de renouvellement |
+| 2. Cartes | Terminée localement (2026-12-27) | 2026-12-27 | Domaine pur, entités/migrations, API, EasyAdmin paramètres + CGU, fixtures, 62 tests PHPUnit |
 | 3. Paiements | À faire | — | MTN Collections, webhook, réconciliation, imputation, grand livre |
 | 4. Client PWA | À faire | — | React PWA, tableau de bord, grille, notifications |
 | 5. Clôture | À faire | — | Retrait, renouvellement, MTN Disbursements |
@@ -49,22 +49,43 @@
 - Workflow CI `.github/workflows/ci.yml` du dépôt dédié `kb1congo/carte2pointage` : backend (PHP 8.4, PostgreSQL 17, Redis 7, migrations, PHPUnit) et frontend (Node 24, `npm ci`, build, Vitest), filtre `backend/**`, `frontend/**` et `.github/workflows/**` (D-035).
 - Validation locale : stack démarrée, `/api/health`, `/api/health/database`, frontend `http://localhost:8080`, `/admin` (connexion et CRUD utilisateurs), parcours inscription → OTP → connexion → `/api/me` → déconnexion vérifiés.
 
+### Phase 2 — Cartes
+
+- Domaine pur dans `backend/src/Domain/Card/` (testable sans HTTP ni base) :
+  - `ScheduleCalculator`, `CardScheduleRules`, `CardDate`, `Schedule` : calendrier réel en date locale `Africa/Brazzaville`, mois calendaires ancrés sur `start_date` avec repli en fin de mois, première échéance en fin de période, dernière échéance = `end_date`, semaines incomplètes `N = ceil(jours / 7)` (D-036) ;
+  - `CardQuoteCalculator`, `QuoteCalculation` : montant fixe `ceil(objectif demandé / N)`, objectif final `installment_amount × N` et écart (D-037) ;
+  - `FeeCalculator`, `FeeCalculation`, `ClosureCalculation` : taux 3 % / 3,5 % / 0 %, arrondi au franc supérieur, assiette `somme(amount_paid) + carried_amount` hors solde crédit, clôture `(assiette - frais) + credit_balance` (D-012, D-028, D-029, D-038, D-040) ;
+  - `AllocationCalculator`, `AllocationLine`, `AllocationResult`, `InstallmentSnapshot`, `InstallmentStatus` : imputation sur l'échéance impayée la plus ancienne, imputation partielle, part en solde crédit, refus d'une carte `complete`/`closed`, minimum de paiement (D-038) ;
+  - `RenewalCalculator`, `RenewalQuote`, `RenewalEligibility` : éligibilité (statut `complete`, `end_date` atteinte), assiette, frais, `carried_new`, `target_new`, transfert séparé du solde crédit (D-040).
+- Entités et migrations :
+  - `Version20261227000000` : tables `card_settings` (ligne unique `id = 1` : minimum 1 semaine 1 000 XAF, minimum durée supérieure 5 000 XAF, plafond 10 cartes), `terms_versions`, `cards`, `installments`, `card_renewals` ; `Version20261227000001` : trigger PostgreSQL d'immuabilité de `terms_versions` ;
+  - entités `CardSettings`, `TermsVersion` (hash SHA-256, publication, immuabilité applicative), `Card`, `Installment`, `CardRenewal` et repositories associés ; `DATE` pour les dates métier, `BIGINT` pour les montants XAF.
+- Services : `CardSettingsProvider` (ligne unique), `TermsService` (version courante `effective_at DESC, id DESC`, publication immédiate et hash SHA-256, contrôle d'acceptation), `CardService` (devis, création transactionnelle avec verrou utilisateur, revalidation serveur du devis et de la version CGU, contrôle du plafond, audit `card.created`, présentation des cartes/échéances, devis de renouvellement), `DevDataSeeder`.
+- API :
+  - `GET /api/terms/current` public ;
+  - `POST /api/cards/quote` (devis complet ; `422 BELOW_MINIMUM` avec minimum et offre calculée sur le minimum) ;
+  - `POST /api/cards` (`201`, exige `terms_version` courante, `accept_terms: true`, `accept_adjusted_target: true`, `accepted_target_amount` ; `409 CARD_LIMIT_REACHED` au-delà du plafond ; codes `TARGET_NOT_ACCEPTED`, `TARGET_CHANGED`, `TERMS_NOT_ACCEPTED`, `TERMS_VERSION_CHANGED`) ;
+  - `GET /api/cards`, `GET /api/cards/{id}`, `GET /api/cards/{id}/installments`, `GET /api/cards/{id}/renewal-quote` (propriétaire uniquement, `404` sinon ; `422 RENEWAL_NOT_ELIGIBLE` si conditions non remplies) ;
+  - codes d'erreur métier exposés dans le champ `code` de la réponse JSON.
+- Administration EasyAdmin : écran « Paramètres des cartes » en modification seule (validation entiers strictement positifs, audit avant/après `card_settings.updated`, `updated_at`/`updated_by`) et écran « CGU » en création seule (hash, date d'effet et auteur fixés à la publication, audit `terms.published`, édition/suppression/désactivation) ; liens ajoutés au menu.
+- Fixtures et commande : `app:seed-dev` crée les paramètres par défaut si besoin et publie la fixture `v1` des CGU si aucune version courante n'existe ; commande refusée en production ; vérifiée idempotente.
+- Tests : 41 tests unitaires de domaine (échéances, fins de mois, années bissextiles, semaines incomplètes, fuseau, devis, frais/arrondis, imputation partielle/crédit, renouvellement/clôture), 7 tests fonctionnels cartes/CGU, 3 tests fonctionnels administration, plus les 11 tests de phase 1 ; total **62 tests PHPUnit / 346 assertions**, tous verts sur PostgreSQL `carte_pointage_test` ; `doctrine:schema:validate` OK ; `npm test` (1 test Vitest) et `npm run build` OK.
+
 ## En cours
 
-- Règles métier de la phase 2 consolidées et documentées le 2026-12-27 (D-036 à D-041) ; aucun code de phase 2 commencé. La phase 1 est clôturée (dépôt Git dédié lié et CI GitHub Actions verte).
+- Aucun développement en cours. La phase 2 est livrée localement le 2026-12-27 ; restent le commit/push et la validation CI GitHub Actions.
 
 ## Prochaines actions
 
-1. Phase 2 — Cartes : implémenter d'abord les règles pures testables sans HTTP ni base (`ScheduleCalculator`, `FeeCalculator`, `AllocationCalculator`, `RenewalCalculator`) en respectant D-036 à D-040, avec tests unitaires sur les fins de mois, années bissextiles, semaines incomplètes, fuseau Africa/Brazzaville, montants fixes et objectif final ajusté, imputation partielle, frais et report de renouvellement.
-2. Phase 2 — Cartes : ajouter les entités et migrations (`terms_versions`, `card_settings`, `cards`, `installments`, `card_renewals`), les services applicatifs (dont `CardSettingsProvider`), les API (`GET /api/terms/current`, `POST /api/cards/quote`, `POST/GET /api/cards`, échéances, `GET /api/cards/{id}/renewal-quote`), l'écran EasyAdmin « Paramètres des cartes » en modification seule et la grille de pointage, avec fixtures CGU et paramètres de développement/test.
-3. Phase 3 — Paiements : obtenir les credentials MTN MoMo et la procédure de tunnel webhook, puis implémenter la demande de paiement, le webhook et la réconciliation.
-4. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
+1. Commiter et pousser la phase 2 pour déclencher la CI GitHub Actions (backend et frontend).
+2. Phase 3 — Paiements : obtenir les credentials MTN MoMo et la procédure de tunnel webhook, puis implémenter la demande de paiement, le webhook, la réconciliation et l'imputation (domaine `AllocationCalculator` déjà prêt).
+3. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
 
 ## Blocages et points ouverts
 
 - **MTN MoMo** : credentials réels et tunnel webhook à mettre en place avant la phase 3.
 - **MTN SMS** : credentials réelles à configurer avant la mise en production (`SMS_DRIVER=mtn` obligatoire en production) ; l'envoi réel `MtnSmsSender` devra être testé à ce moment.
-- **CGU** : contenu de la version `v1` à rédiger et valider avant la mise en production ; une fixture suffit en développement et en test (D-041), ce qui ne bloque pas la phase 2.
+- **CGU** : contenu de la version `v1` à rédiger et valider avant la mise en production ; la fixture `app:seed-dev` suffit en développement et en test (D-041).
 - **Production** : fournisseur VPS, outil de supervision et rétention des sauvegardes à préciser avant la phase 7 (D-033).
 
 ## Journal
@@ -132,6 +153,18 @@
 - Précisions D-041 : publication immédiate en MVP, version courante = `effective_at` le plus récent ≤ maintenant, immuabilité applicative et PostgreSQL, contrôle transactionnel à la création et au renouvellement.
 - Documentation alignée : `DECISIONS.md`, `CAHIER_DES_CHARGES.md`, `ARCHITECTURE.md`, `AGENTS.md`, `README.md`, `PROGRESSION.md`.
 - Décisions validées par l'utilisateur (recommandations des points d'arbitrage acceptées) ; aucun code modifié.
+
+### 2026-12-27 — Phase 2 : cartes implémentées et validées localement
+
+- Domaine pur `backend/src/Domain/Card/` : calendrier `Africa/Brazzaville` (mois calendaires, repli fin de mois, semaines incomplètes), devis à montant fixe et objectif final ajusté, frais et clôture avec solde crédit, imputation partielle et solde crédit, renouvellement.
+- Entités et migrations : `Version20261227000000` (`card_settings`, `terms_versions`, `cards`, `installments`, `card_renewals`) et `Version20261227000001` (trigger PostgreSQL d'immuabilité de `terms_versions`).
+- Services : `CardSettingsProvider`, `TermsService` (version courante `effective_at DESC, id DESC`, hash SHA-256), `CardService` (devis, création transactionnelle avec verrou utilisateur, revalidation serveur, plafond, audit), `DevDataSeeder`.
+- API : `GET /api/terms/current` public ; `POST /api/cards/quote` (`422 BELOW_MINIMUM`) ; `POST /api/cards` (`201`, acceptations explicites, `409 CARD_LIMIT_REACHED`) ; `GET /api/cards`, `GET /api/cards/{id}`, `GET /api/cards/{id}/installments`, `GET /api/cards/{id}/renewal-quote` (`422 RENEWAL_NOT_ELIGIBLE`) ; codes d'erreur stables dans `code`.
+- EasyAdmin : « Paramètres des cartes » en modification seule avec validation et audit avant/après ; « CGU » en création seule avec hash/date/auteur fixés à la publication, audit, édition et suppression désactivées ; liens menu ajoutés.
+- Fixtures : commande `app:seed-dev` (paramètres par défaut + fixture CGU `v1` si absente, refusée en production), idempotence vérifiée ; README, AGENTS, ARCHITECTURE et PROGRESSION mis à jour.
+- Tests : 62 tests PHPUnit / 346 assertions (41 domaine, 7 cartes/CGU, 3 administration, 11 phase 1), 1 test Vitest, build TypeScript/Vite OK, `doctrine:schema:validate` OK, migrations appliquées et trigger d'immuabilité vérifié.
+- Décisions ajoutées ou modifiées : aucune (application de D-036 à D-041).
+- Blocages : inchangés (credentials MTN MoMo/SMS et tunnel webhook pour la phase 3 ; contenu juridique `v1` des CGU et points d'infrastructure avant production). Reste à faire : commit/push et validation CI.
 
 ## Modèle de mise à jour
 

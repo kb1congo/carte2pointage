@@ -38,6 +38,31 @@ abstract class AbstractApiController extends AbstractController
         return is_string($value) ? trim($value) : '';
     }
 
+    /**
+     * @param array<string, mixed> $data
+     */
+    protected function requireIntField(array $data, string $field): int
+    {
+        $value = $data[$field] ?? null;
+        if (!is_int($value)) {
+            throw new ApiException(422, sprintf('Le champ %s doit être un entier.', $field), [$field => 'Entier attendu.']);
+        }
+
+        return $value;
+    }
+
+    /**
+     * @param array<string, mixed> $data
+     */
+    protected function optionalIntField(array $data, string $field): ?int
+    {
+        if (!array_key_exists($field, $data) || null === $data[$field]) {
+            return null;
+        }
+
+        return $this->requireIntField($data, $field);
+    }
+
     protected function validate(object $dto, ValidatorInterface $validator): void
     {
         $violations = $validator->validate($dto);

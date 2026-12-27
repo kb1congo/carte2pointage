@@ -4,7 +4,7 @@ Application web mobile-first d'épargne numérique reposant sur des contrats app
 
 Projet porté par une société déclarée en République du Congo. Le MVP démarre avec **MTN MoMo** ; Airtel Money est prévu ensuite.
 
-> **Statut du projet** : phase 1 (socle) terminée et validée par la CI GitHub Actions le 2026-12-27 sur le dépôt dédié `kb1congo/carte2pointage`. Le socle Docker, Symfony 7.4/PHP 8.4, PostgreSQL, Redis, l'authentification API JWT, l'OTP SMS en mode journal, EasyAdmin et le squelette React/Vite sont en place et testés. Les règles métier de la phase 2 (cartes, échéances, frais, renouvellement, CGU) sont tranchées (D-036 à D-041) ; l'implémentation est la prochaine étape.
+> **Statut du projet** : phase 1 (socle) terminée et validée par la CI GitHub Actions le 2026-12-27 sur le dépôt dédié `kb1congo/carte2pointage`. La phase 2 (cartes) est implémentée et validée localement le 2026-12-27 : domaine pur des échéances/devis/frais/imputation/renouvellement, entités et migrations (`card_settings`, `terms_versions`, `cards`, `installments`, `card_renewals`), API des cartes et des CGU, écrans EasyAdmin « Paramètres des cartes » et « CGU », commande de fixtures de développement, 62 tests PHPUnit / 346 assertions. La phase 3 (paiements MTN MoMo) est la prochaine étape.
 
 ## Objectifs
 
@@ -124,10 +124,11 @@ cp .env.example .env
 docker compose up -d --build postgres redis php frontend nginx
 docker compose exec php composer install
 docker compose exec php php bin/console doctrine:migrations:migrate --no-interaction
+docker compose exec php php bin/console app:seed-dev
 docker compose up -d
 ```
 
-La première commande démarre les services applicatifs sans `worker`/`scheduler` (car `vendor/` n'existe pas encore sur un dépôt neuf) ; le second `docker compose up -d` les démarre une fois les dépendances installées. Sur une copie déjà installée, `docker compose up -d --build` suffit. `composer install` installe aussi les assets EasyAdmin via les auto-scripts.
+La première commande démarre les services applicatifs sans `worker`/`scheduler` (car `vendor/` n'existe pas encore sur un dépôt neuf) ; le second `docker compose up -d` les démarre une fois les dépendances installées. Sur une copie déjà installée, `docker compose up -d --build` suffit. `composer install` installe aussi les assets EasyAdmin via les auto-scripts. `app:seed-dev` crée les paramètres par défaut s'ils manquent et publie la fixture de développement de la version `v1` des CGU ; la commande est refusée en production (le texte définitif de `v1` doit être validé avant mise en production, D-041).
 
 Création du premier administrateur (commande interactive) :
 
@@ -140,7 +141,9 @@ Accès locaux :
 - Frontend client : `http://localhost:8080`
 - API : `http://localhost:8080/api`
 - Santé API : `http://localhost:8080/api/health` et `/api/health/database`
-- Administration : `http://localhost:8080/admin` (connexion avec le téléphone et le mot de passe de l'administrateur créé)
+- CGU courantes (public) : `GET http://localhost:8080/api/terms/current`
+- Cartes (JWT `Bearer`) : `POST /api/cards/quote`, `POST/GET /api/cards`, `GET /api/cards/{id}`, `GET /api/cards/{id}/installments`, `GET /api/cards/{id}/renewal-quote`
+- Administration : `http://localhost:8080/admin` (connexion avec le téléphone et le mot de passe de l'administrateur créé ; écrans « Paramètres des cartes » et « CGU » en phase 2)
 
 Comptes de test en développement : aucun compte par défaut. Créer un client via `POST /api/auth/register` puis vérifier l'OTP (le code est journalisé dans les logs du conteneur `php` avec `SMS_DRIVER=log`) ou créer un admin via `app:create-admin`.
 
@@ -170,7 +173,7 @@ Lancer PHPUnit dans le conteneur :
 docker compose exec php ./vendor/bin/phpunit
 ```
 
-`backend/tests/bootstrap.php` force `APP_ENV=test` et dérive automatiquement la base `carte_pointage_test` depuis la `DATABASE_URL` du conteneur (ajout du suffixe `_test`). Les tests recréent leur schéma à partir du mapping Doctrine ; la suite de phase 1 compte 11 tests et 59 assertions.
+`backend/tests/bootstrap.php` force `APP_ENV=test` et dérive automatiquement la base `carte_pointage_test` depuis la `DATABASE_URL` du conteneur (ajout du suffixe `_test`). Les tests recréent leur schéma à partir du mapping Doctrine ; la suite de phase 2 compte 62 tests et 346 assertions (domaine pur, API cartes/CGU, administration).
 
 ### Frontend
 

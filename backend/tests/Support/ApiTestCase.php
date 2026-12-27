@@ -2,6 +2,7 @@
 
 namespace App\Tests\Support;
 
+use App\Entity\CardSettings;
 use App\Provider\Sms\SmsSenderInterface;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
@@ -26,6 +27,10 @@ abstract class ApiTestCase extends WebTestCase
         $metadata = $this->entityManager->getMetadataFactory()->getAllMetadata();
         $schemaTool->dropSchema($metadata);
         $schemaTool->createSchema($metadata);
+
+        $settings = new CardSettings();
+        $this->entityManager->persist($settings);
+        $this->entityManager->flush();
 
         $sms = static::getContainer()->get(SmsSenderInterface::class);
         if (!$sms instanceof RecordingSmsSender) {

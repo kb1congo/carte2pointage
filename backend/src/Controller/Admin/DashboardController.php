@@ -26,5 +26,7 @@ final class DashboardController extends AbstractDashboardController
     {
         yield MenuItem::linkToDashboard('Tableau de bord', 'fa fa-home');
         yield MenuItem::linkTo(UserCrudController::class, 'Utilisateurs', 'fa fa-users');
+        yield MenuItem::linkTo(CardSettingsCrudController::class, 'Paramètres des cartes', 'fa fa-sliders');
+        yield MenuItem::linkTo(TermsVersionCrudController::class, 'CGU', 'fa fa-file-contract');
     }
 }
