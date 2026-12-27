@@ -1,0 +1,34 @@
+framework:
+    rate_limiter:
+        auth_register:
+            policy: fixed_window
+            limit: 5
+            interval: '15 minutes'
+            lock_factory: null
+        auth_verify_otp:
+            policy: fixed_window
+            limit: 10
+            interval: '15 minutes'
+            lock_factory: null
+        auth_login:
+            policy: fixed_window
+            limit: 5
+            interval: '15 minutes'
+            lock_factory: null
+        auth_resend_otp:
+            policy: fixed_window
+            limit: 3
+            interval: '15 minutes'
+            lock_factory: null
+
+when@test:
+    framework:
+        rate_limiter:
+            auth_register:
+                cache_pool: rate_limiter_test
+            auth_verify_otp:
+                cache_pool: rate_limiter_test
+            auth_login:
+                cache_pool: rate_limiter_test
+            auth_resend_otp:
+                cache_pool: rate_limiter_test

@@ -1,0 +1,44 @@
+# yaml-language-server: $schema=../vendor/symfony/dependency-injection/Loader/schema/services.schema.json
+
+parameters:
+
+services:
+    _defaults:
+        autowire: true
+        autoconfigure: true
+
+    App\:
+        resource: '../src/'
+        exclude:
+            - '../src/Entity/'
+            - '../src/Dto/'
+            - '../src/Exception/'
+
+    App\Provider\Sms\SmsSenderInterface: '@App\Provider\Sms\ConfiguredSmsSender'
+
+    App\Provider\Sms\ConfiguredSmsSender:
+        arguments:
+            $driver: '%env(SMS_DRIVER)%'
+            $appEnv: '%kernel.environment%'
+
+    App\Provider\Sms\MtnSmsSender:
+        arguments:
+            $apiUrl: '%env(MTN_SMS_API_URL)%'
+            $apiKey: '%env(MTN_SMS_API_KEY)%'
+            $senderId: '%env(MTN_SMS_SENDER_ID)%'
+
+    App\Security\JwtTokenService:
+        arguments:
+            $secret: '%env(JWT_SECRET)%'
+            $ttl: '%env(int:JWT_TTL)%'
+
+    App\Service\Auth\OtpService:
+        arguments:
+            $appSecret: '%kernel.secret%'
+
+    App\Service\Auth\AuthRateLimiter:
+        arguments:
+            $registerLimiter: '@limiter.auth_register'
+            $verifyOtpLimiter: '@limiter.auth_verify_otp'
+            $loginLimiter: '@limiter.auth_login'
+            $resendOtpLimiter: '@limiter.auth_resend_otp'

@@ -1,0 +1,128 @@
+name: carte2pointage
+
+x-php-common: &php-common
+  build:
+    context: .
+    dockerfile: infra/docker/php/Dockerfile
+  image: carte2pointage-php:dev
+  env_file:
+    - .env
+  volumes:
+    - ./backend:/var/www/backend
+    - backend_var:/var/www/backend/var
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  restart: unless-stopped
+
+services:
+  nginx:
+    build:
+      context: .
+      dockerfile: infra/docker/nginx/Dockerfile
+    image: carte2pointage-nginx:dev
+    ports:
+      - "${HTTP_PORT:-8080}:80"
+    volumes:
+      - ./backend/public:/var/www/backend/public:ro
+    depends_on:
+      - php
+      - frontend
+    restart: unless-stopped
+
+  php:
+    <<: *php-common
+    healthcheck:
+      test: ["CMD", "php", "-v"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  worker:
+    <<: *php-common
+    command:
+      - php
+      - bin/console
+      - messenger:consume
+      - async
+      - --time-limit=3600
+      - --memory-limit=128M
+      - -vv
+    depends_on:
+      php:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  scheduler:
+    <<: *php-common
+    command:
+      - php
+      - bin/console
+      - messenger:consume
+      - scheduler_default
+      - --time-limit=3600
+      - --memory-limit=128M
+      - -vv
+    depends_on:
+      php:
+        condition: service_started
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    image: node:24-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev -- --host 0.0.0.0"
+    environment:
+      NODE_ENV: development
+      VITE_PROXY_TARGET: http://nginx
+    expose:
+      - "5173"
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-carte_pointage}
+      POSTGRES_USER: ${POSTGRES_USER:-carte}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-carte_dev_password}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/docker/postgres/init-test-db.sh:/docker-entrypoint-initdb.d/10-create-test-db.sh:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U ${POSTGRES_USER:-carte} -d ${POSTGRES_DB:-carte_pointage}
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  backend_var:
+  frontend_node_modules:

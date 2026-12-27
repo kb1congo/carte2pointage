@@ -1,0 +1,19 @@
+# Secrets et environnements locaux
+/.env
+/.env.local
+/.env.*.local
+
+# Symfony
+/backend/vendor/
+/backend/var/
+/backend/.phpunit.cache/
+
+# Frontend
+/frontend/node_modules/
+/frontend/dist/
+/frontend/.vite/
+
+# Outils et divers
+.idea/
+.vscode/
+*.log

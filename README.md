@@ -1,0 +1,189 @@
+# Carte de Pointage
+
+Application web mobile-first d'épargne numérique reposant sur des contrats appelés **cartes de pointage**. Le client crée une ou plusieurs cartes, verse régulièrement sur un compte marchand Mobile Money, suit sa progression dans une grille d'échéances, puis peut clôturer ou renouveler sa carte.
+
+Projet porté par une société déclarée en République du Congo. Le MVP démarre avec **MTN MoMo** ; Airtel Money est prévu ensuite.
+
+> **Statut du projet** : phase 1 (socle) terminée localement (CI à valider au premier push). Le socle Docker, Symfony 7.4/PHP 8.4, PostgreSQL, Redis, l'authentification API JWT, l'OTP SMS en mode journal, EasyAdmin et le squelette React/Vite sont en place et testés. Les règles financières (cartes, échéances, paiements) arrivent en phase 2.
+
+## Objectifs
+
+- Permettre à un client de créer et suivre plusieurs cartes d'épargne indépendantes.
+- Collecter les versements via Mobile Money avec un compte marchand central.
+- Calculer automatiquement les échéances et le montant minimum à verser.
+- Suivre chaque franc versé dans un grand livre financier.
+- Notifier le client et automatiser les retraits à la clôture.
+- Fournir un back-office simple et auditable.
+
+## Fonctionnalités
+
+### MVP
+
+- Inscription, vérification OTP SMS à l'inscription, connexion.
+- Création de cartes : 1 semaine, 1 mois, 3 mois, 6 mois ou 1 an ; fréquences journalière, hebdomadaire ou mensuelle selon la durée.
+- Calcul des échéances et grille de suivi.
+- Paiement MTN MoMo par demande de paiement sur le téléphone du client.
+- Webhook, réconciliation et imputation automatique des paiements.
+- Grand livre et historique.
+- Notifications web.
+- Clôture, rupture, renouvellement et décaissement MTN automatique.
+- Back-office administrateur avec journal d'audit.
+- PWA mobile-first en français.
+
+### Version ultérieure
+
+- Airtel Money.
+- Paiement manuel avec référence en complément de la demande de paiement.
+- Rappels SMS et réinitialisation de mot de passe par OTP SMS.
+- Exports comptables et supervision avancée.
+
+## Règles essentielles
+
+- Les montants sont en **XAF entiers**.
+- Un paiement confirmé s'impute d'abord sur l'échéance impayée la plus ancienne, puis sur les échéances futures.
+- Le trop-perçu au-delà de la dernière échéance devient un solde crédit de la carte, sans frais, reporté en cas de renouvellement.
+- Frais de clôture :
+  - carte initiale, date de fin atteinte et toutes échéances payées : **3 %** ;
+  - carte initiale, sinon : **3,5 %** ;
+  - carte renouvelée, date de fin atteinte et toutes échéances payées : **0 %** ;
+  - carte renouvelée, sinon : **3,5 %**.
+- Les frais sont arrondis au franc supérieur ; l'assiette inclut le solde reporté d'un renouvellement (hors solde crédit).
+- Le renouvellement conserve durée et fréquence ; nouvel objectif = solde reporté + objectif initial.
+- Après 1 an sans versement, la carte passe en dormant ; elle reste ouverte et un rappel mensuel est envoyé.
+- Le numéro de téléphone est verrouillé après inscription ; seul l'admin peut le modifier, avec audit.
+- Au MVP, la réinitialisation de mot de passe est une action administrateur auditée.
+
+## Stack
+
+- **Backend** : Symfony 7.4 LTS, PHP 8.4.
+- **Base de données** : PostgreSQL 17.
+- **Asynchrone** : Symfony Messenger + Redis 7.
+- **Frontend client** : React + Vite + TypeScript, PWA.
+- **Administration** : EasyAdmin.
+- **Serveur web** : Nginx.
+- **Environnement** : Docker Compose.
+- **Tests** : PHPUnit (backend), Vitest (frontend).
+
+## Structure du dépôt
+
+```text
+carte2pointage/
+  AGENTS.md
+  README.md
+  compose.yaml            # orchestration Docker locale
+  .env.example
+  docs/
+    CAHIER_DES_CHARGES.md
+    ARCHITECTURE.md
+    DECISIONS.md
+    PROGRESSION.md
+  backend/                # Symfony : API, admin EasyAdmin, OTP SMS, migrations, tests
+  frontend/               # React + Vite + TypeScript (squelette phase 1)
+  infra/
+    docker/
+      php/
+      nginx/
+      postgres/
+```
+
+Le workflow CI est à la racine du dépôt Git parent : `.github/workflows/carte2pointage-ci.yml` (déclenché sur `carte2pointage/**`).
+
+## Documentation
+
+- [Cahier des charges](docs/CAHIER_DES_CHARGES.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Décisions](docs/DECISIONS.md)
+- [Progression](docs/PROGRESSION.md)
+- [Guide agents](AGENTS.md)
+
+## Installation locale
+
+### Prérequis
+
+- Docker Engine avec Docker Compose v2 ;
+- Git ;
+- Node.js 24 uniquement si le frontend est lancé hors conteneur.
+
+### Démarrage
+
+Depuis la racine `carte2pointage/` :
+
+```bash
+cp .env.example .env
+# Modifier les secrets dans .env (APP_SECRET, JWT_SECRET) ;
+# si POSTGRES_PASSWORD est modifié, reporter le même mot de passe dans DATABASE_URL.
+docker compose up -d --build postgres redis php frontend nginx
+docker compose exec php composer install
+docker compose exec php php bin/console doctrine:migrations:migrate --no-interaction
+docker compose up -d
+```
+
+La première commande démarre les services applicatifs sans `worker`/`scheduler` (car `vendor/` n'existe pas encore sur un dépôt neuf) ; le second `docker compose up -d` les démarre une fois les dépendances installées. Sur une copie déjà installée, `docker compose up -d --build` suffit. `composer install` installe aussi les assets EasyAdmin via les auto-scripts.
+
+Création du premier administrateur (commande interactive) :
+
+```bash
+docker compose exec php php bin/console app:create-admin
+```
+
+Accès locaux :
+
+- Frontend client : `http://localhost:8080`
+- API : `http://localhost:8080/api`
+- Santé API : `http://localhost:8080/api/health` et `/api/health/database`
+- Administration : `http://localhost:8080/admin` (connexion avec le téléphone et le mot de passe de l'administrateur créé)
+
+Comptes de test en développement : aucun compte par défaut. Créer un client via `POST /api/auth/register` puis vérifier l'OTP (le code est journalisé dans les logs du conteneur `php` avec `SMS_DRIVER=log`) ou créer un admin via `app:create-admin`.
+
+### Variables utiles
+
+- `APP_ENV`, `APP_DEBUG`, `APP_SECRET` (valeurs transmises aux conteneurs par `.env`)
+- `HTTP_PORT` (port HTTP local exposé par Nginx, `8080` par défaut)
+- `JWT_SECRET`, `JWT_TTL` (durée du jeton en secondes)
+- `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL` (garder le mot de passe cohérent avec `DATABASE_URL`)
+- `MESSENGER_TRANSPORT_DSN`, `REDIS_URL`
+- `SMS_DRIVER=log|mtn`, `MTN_SMS_API_URL`, `MTN_SMS_API_KEY`, `MTN_SMS_SENDER_ID`
+- `DEFAULT_URI` (défini dans `backend/.env` et `backend/.env.test` pour la génération d'URL Symfony)
+
+En développement, `SMS_DRIVER=log` journalise les SMS (dont le code OTP) sans appel externe. En production, `SMS_DRIVER=mtn` est obligatoire ; l'envoi réel via `MtnSmsSender` sera validé avec les credentials MTN en phase 3/production.
+
+### Tests backend
+
+La base de test `carte_pointage_test` est créée automatiquement au premier démarrage d'un volume PostgreSQL neuf (script `infra/docker/postgres/init-test-db.sh`). Si le volume existait déjà :
+
+```bash
+docker compose exec postgres createdb -U carte carte_pointage_test
+```
+
+Lancer PHPUnit dans le conteneur :
+
+```bash
+docker compose exec php ./vendor/bin/phpunit
+```
+
+`backend/tests/bootstrap.php` force `APP_ENV=test` et dérive automatiquement la base `carte_pointage_test` depuis la `DATABASE_URL` du conteneur (ajout du suffixe `_test`). Les tests recréent leur schéma à partir du mapping Doctrine ; la suite de phase 1 compte 11 tests et 59 assertions.
+
+### Frontend
+
+Dans le conteneur (démarrage avec `docker compose up -d`) :
+
+```bash
+docker compose exec frontend npm test
+docker compose exec frontend npm run build
+```
+
+Hors conteneur, avec Node.js 24 :
+
+```bash
+cd frontend
+npm install
+npm run dev
+npm test
+npm run build
+```
+
+Le serveur Vite proxifie `/api` et `/admin` vers `http://localhost:8080` (`VITE_PROXY_TARGET` pour changer de cible).
+
+### Webhooks MTN en local
+
+La sandbox MTN doit pouvoir joindre l'application locale. Un tunnel (`cloudflared` ou `ngrok`) exposera l'endpoint des webhooks. La procédure exacte sera finalisée avec l'intégration MTN en phase 3.

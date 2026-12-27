@@ -1,0 +1,119 @@
+name: Carte de Pointage CI
+
+on:
+  push:
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/**'
+  pull_request:
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - '.github/workflows/**'
+  workflow_dispatch:
+
+concurrency:
+  group: carte2pointage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend (Symfony 7.4 / PHP 8.4)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: carte_pointage_test
+          POSTGRES_USER: carte
+          POSTGRES_PASSWORD: change-me
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U carte -d carte_pointage_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      APP_ENV: test
+      APP_DEBUG: '1'
+      APP_SECRET: ci-app-secret-carte2pointage
+      DEFAULT_URI: http://localhost:8080
+      DATABASE_URL: postgresql://carte:change-me@127.0.0.1:5432/carte_pointage_test?serverVersion=17&charset=utf8
+      MESSENGER_TRANSPORT_DSN: sync://
+      JWT_SECRET: ci-jwt-secret-carte2pointage
+      JWT_TTL: '3600'
+      SMS_DRIVER: log
+      MTN_SMS_API_URL: ''
+      MTN_SMS_API_KEY: ''
+      MTN_SMS_SENDER_ID: ''
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configuration PHP 8.4
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: ctype, iconv, intl, pdo_pgsql, pgsql, redis, opcache
+          coverage: none
+          tools: composer:v2
+
+      - name: Cache Composer
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/composer/files
+          key: composer-${{ hashFiles('backend/composer.lock') }}
+          restore-keys: composer-
+
+      - name: Installer les dépendances PHP
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Appliquer les migrations
+        run: php bin/console doctrine:migrations:migrate --no-interaction
+
+      - name: Lancer PHPUnit
+        run: php vendor/bin/phpunit
+
+  frontend:
+    name: Frontend (React / Vite / TypeScript)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configuration Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Installer les dépendances npm
+        run: npm ci
+
+      - name: Vérifier les types et construire
+        run: npm run build
+
+      - name: Lancer les tests
+        run: npm test
