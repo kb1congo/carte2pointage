@@ -20,6 +20,16 @@ framework:
             limit: 3
             interval: '15 minutes'
             lock_factory: null
+        payment_create:
+            policy: fixed_window
+            limit: 10
+            interval: '5 minutes'
+            lock_factory: null
+        payment_webhook:
+            policy: fixed_window
+            limit: 120
+            interval: '1 minute'
+            lock_factory: null
 
 when@test:
     framework:
@@ -31,4 +41,8 @@ when@test:
             auth_login:
                 cache_pool: rate_limiter_test
             auth_resend_otp:
+                cache_pool: rate_limiter_test
+            payment_create:
+                cache_pool: rate_limiter_test
+            payment_webhook:
                 cache_pool: rate_limiter_test

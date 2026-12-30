@@ -5,10 +5,10 @@
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-27
-- **Phase courante** : Phase 2 — Cartes (terminée et CI GitHub Actions validée le 2026-12-27)
-- **Statut** : phase 1 terminée et validée par la CI GitHub Actions le 2026-12-27 (dépôt Git dédié `kb1congo/carte2pointage`) ; phase 2 terminée et validée par la CI GitHub Actions le 2026-12-27 (domaine pur, entités/migrations, services, API, administration, fixtures, tests : 62 tests PHPUnit / 346 assertions, 1 test Vitest, build frontend OK).
-- **Prochaine action** : démarrer la phase 3 (paiements MTN MoMo) dès que les credentials MTN et le tunnel webhook sont disponibles ; préparer la validation du contenu des CGU `v1`.
+- **Dernière mise à jour** : 2026-12-30
+- **Phase courante** : Phase 3 — Paiements MTN MoMo (terminée localement le 2026-12-30, en attente de validation CI)
+- **Statut** : phases 1 et 2 terminées et validées par la CI GitHub Actions le 2026-12-27 (62 tests PHPUnit / 346 assertions à l'époque) ; phase 3 implémentée et validée localement le 2026-12-30 : **104 tests PHPUnit / 648 assertions** verts sur PostgreSQL `carte_pointage_test`, `doctrine:schema:validate` OK, frontend inchangé (1 test Vitest, build OK).
+- **Prochaine action** : committer/pousser la phase 3 et confirmer la CI GitHub Actions ; puis phase 4 (client PWA) ; en parallèle, obtenir les credentials MTN MoMo (sandbox) et le tunnel webhook pour la sous-phase de branchement réel, et préparer la validation du contenu des CGU `v1`.
 
 ## Phases
 
@@ -17,7 +17,7 @@
 | 0. Cadrage | Terminée (documentation) | 2026-12-26 | Cahier des charges, architecture et décisions rédigés |
 | 1. Socle | Terminée (CI validée le 2026-12-27) | 2026-12-26 | Docker, Symfony, PostgreSQL, Redis, auth JWT, OTP SMS journal, EasyAdmin, React/Vite, tests, CI |
 | 2. Cartes | Terminée (CI validée le 2026-12-27) | 2026-12-27 | Domaine pur, entités/migrations, API, EasyAdmin paramètres + CGU, fixtures, 62 tests PHPUnit |
-| 3. Paiements | À faire | — | MTN Collections, webhook, réconciliation, imputation, grand livre |
+| 3. Paiements | Terminée localement le 2026-12-30 (CI à confirmer) | 2026-12-30 | MTN Collections (provider), webhook vérifié, réconciliation, imputation, grand livre, anomalies, 104 tests PHPUnit |
 | 4. Client PWA | À faire | — | React PWA, tableau de bord, grille, notifications |
 | 5. Clôture | À faire | — | Retrait, renouvellement, MTN Disbursements |
 | 6. Admin | À faire | — | EasyAdmin, audit, actions manuelles |
@@ -71,18 +71,39 @@
 - Fixtures et commande : `app:seed-dev` crée les paramètres par défaut si besoin et publie la fixture `v1` des CGU si aucune version courante n'existe ; commande refusée en production ; vérifiée idempotente.
 - Tests : 41 tests unitaires de domaine (échéances, fins de mois, années bissextiles, semaines incomplètes, fuseau, devis, frais/arrondis, imputation partielle/crédit, renouvellement/clôture), 7 tests fonctionnels cartes/CGU, 3 tests fonctionnels administration, plus les 11 tests de phase 1 ; total **62 tests PHPUnit / 346 assertions**, tous verts sur PostgreSQL `carte_pointage_test` ; `doctrine:schema:validate` OK ; `npm test` (1 test Vitest) et `npm run build` OK.
 
+### Phase 3 — Paiements MTN MoMo
+
+- Domaine pur `backend/src/Domain/Payment/` : `PaymentStatus`, `PaymentIntentStatus`, `WebhookEventStatus`, `PaymentAnomalyReason`, `PaymentRules` (minimum de paiement, montants, transitions) et `LedgerPosting`/`LedgerEntryLine`/`LedgerAccountCode` (écritures équilibrées), testés unitairement.
+- Provider (D-042) : `PaymentProviderInterface` (`requestCollection`, `getCollectionStatus`), DTO `CollectionRequest`/`CollectionRequestResult`/`CollectionStatusResult`/`ProviderStatus`, `MtnMomoProvider` (OAuth2 mis en cache, nouvelle tentative après 401, statuts normalisés, refus 4xx définitifs vs erreurs 5xx/timeout ambigües), `FakePaymentProvider` (dev/test, pilotable, aucun paiement réel), `ConfiguredPaymentProvider` (`PAYMENT_DRIVER=fake|mtn`, `mtn` + `MTN_MOMO_ENV=production` obligatoires en prod), `PaymentProviderException`.
+- Entités et migrations : `Version20261230000000` (tables `payment_intents`, `payments`, `payment_allocations`, `webhook_events`, `payment_anomalies`, `ledger_accounts`, `ledger_entries` + index et unicités : référence externe UUID unique, `provider_transaction_id` unique, `(user_id, idempotency_key)`, `(provider, dedup_key)`, `(payment_id, installment_id)`, `(source_type, source_id, entry_key)`) et `Version20261230000001` (trigger PostgreSQL `trg_ledger_entries_immutable`) ; entités + repositories associés ; `BIGINT` pour les montants XAF.
+- Services :
+  - `PaymentService` : initiation idempotente (en-tête `Idempotency-Key`, `409 IDEMPOTENCY_KEY_CONFLICT`), verrou carte, `SELECT ... FOR UPDATE`, création intention + paiement `pending` **sans écriture comptable**, soumission provider hors transaction (refus définitif → `502 PAYMENT_PROVIDER_REJECTED`, erreur technique → reste `pending` avec `last_error`) ;
+  - `PaymentConfirmationService` : chemin unique de crédit partagé par le webhook et la réconciliation ; verrou carte dans un ordre fixe, relecture des entités, transition `pending → confirmed` unique, imputation chronologique (`AllocationCalculator`), solde crédit, passage `complete`/réactivation `dormant`, écritures de grand livre et audit dans une seule transaction avec flush avant clôture ; anomalies sans crédit (`amount_mismatch`, `currency_mismatch`, `card_not_payable`, `conflicting_transaction`, `unknown_reference`, `provider_not_found`, `invalid_status`, `status_inconsistent`) ;
+  - `LedgerService` : comptes `mtn:collections`, `card:{id}:savings`, `card:{id}:credit`, écritures équilibrées par `transaction_ref`, contrôle `checkInvariants()` (équilibre, soldes, invariants D-038) ;
+  - `PaymentReconciliationService`, `PaymentReferenceGenerator`, `PaymentRateLimiter`, `ConfirmationResult`.
+- Webhook (D-043) : `POST /api/webhooks/mtn` en `PUBLIC_ACCESS`, rate-limitée par IP (`payment_webhook`, 120/min) ; journalisation d'abord dans `webhook_events` avec dédup `sha256(corps brut)` (rejeu → `duplicate: true`, aucun effet) ; revérification systématique via `getCollectionStatus` avant toute confirmation ; réponse `200` même si la revérification échoue (`verified: false`).
+- API : `POST /api/cards/{id}/payments` (montant entier ≥ reste dû, `422 PAYMENT_BELOW_MINIMUM`/`PAYMENT_AMOUNT_INVALID`/`CARD_NOT_PAYABLE`, rate limiter `payment_create` 10/5min), `GET /api/payments/{id}` (propriétaire uniquement, `404` sinon).
+- Réconciliation (D-046) : transport `scheduler_default: 'schedule://default'` ajouté à `messenger.yaml`, `RecurringMessage::every('5 minutes')` dans `App\Schedule`, message `ReconcilePaymentsMessage` + handler, commande `app:payments:reconcile --limit=N` ; sélection des intentions soumises depuis `PAYMENT_RECONCILE_AFTER_SECONDS` (60 s) ou expirées ; erreurs techniques sans conclusion hâtive.
+- Contrôles : commande `app:payments:check-invariants` (code retour 1 en cas de violation, D-045) ; trigger d'immuabilité des écritures de grand livre vérifié en test.
+- Administration EasyAdmin en **lecture seule** : écrans « Paiements », « Événements webhook » et « Anomalies de paiement » (aucun solde ni paiement modifiable manuellement) + liens menu.
+- Configuration : alias provider en `services.yaml`/`services_test.yaml` (`FakePaymentProvider` en test), rate limiters `payment_create`/`payment_webhook` (+ `when@test`), route webhook publique dans `security.yaml`, variables `PAYMENT_DRIVER`/`MTN_MOMO_*`/`PAYMENT_INTENT_TTL_SECONDS`/`PAYMENT_RECONCILE_AFTER_SECONDS` dans `.env*`.
+- Tests : 14 tests unitaires (`PaymentRules`, `LedgerPosting`, `MtnMomoProvider` avec `MockHttpClient` : soumission, cache jeton, retry 401, refus 4xx, 5xx, statut sans flottant, 404, config incomplète) + 22 tests fonctionnels (`PaymentTest` 9, `PaymentWebhookTest` 6, `PaymentReconciliationTest` 7 dont immuabilité en base et invariants) ; total **104 tests PHPUnit / 648 assertions** verts, `doctrine:schema:validate` OK.
+- Documentation : D-042 à D-046 ajoutées à `DECISIONS.md` ; `ARCHITECTURE.md` (flux 5.2, tables, routes, provider, dossiers, tests), `README.md`, `AGENTS.md`, `PROGRESSION.md` alignés.
+
 ## En cours
 
-- Aucun développement en cours. La phase 2 est terminée et validée par la CI GitHub Actions le 2026-12-27 (backend et frontend).
+- Phase 3 livrée localement le 2026-12-30 : commit/push et validation CI en cours.
 
 ## Prochaines actions
 
-1. Phase 3 — Paiements : obtenir les credentials MTN MoMo et la procédure de tunnel webhook, puis implémenter la demande de paiement, le webhook, la réconciliation et l'imputation (domaine `AllocationCalculator` déjà prêt).
-2. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
+1. Confirmer la CI GitHub Actions après commit/push de la phase 3.
+2. Sous-phase 3.7 (branchement réel) : obtenir les credentials MTN MoMo sandbox, valider les endpoints/en-têtes/codes d'erreur MTN contre la documentation officielle, confirmer l'acceptation de XAF en production par MTN Congo, mettre en place le tunnel webhook (`MTN_MOMO_CALLBACK_URL`).
+3. Phase 4 — Client PWA : React PWA, tableau de bord, grille, notifications.
+4. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
 
 ## Blocages et points ouverts
 
-- **MTN MoMo** : credentials réels et tunnel webhook à mettre en place avant la phase 3.
+- **MTN MoMo** : credentials réels (sandbox puis production), validation des endpoints/erreurs MTN contre la documentation officielle, confirmation de l'acceptation de XAF par MTN Congo et tunnel webhook à mettre en place (bloque uniquement la sous-phase 3.7 et la production ; le cœur est testé avec `FakePaymentProvider`/`MockHttpClient`).
 - **MTN SMS** : credentials réelles à configurer avant la mise en production (`SMS_DRIVER=mtn` obligatoire en production) ; l'envoi réel `MtnSmsSender` devra être testé à ce moment.
 - **CGU** : contenu de la version `v1` à rédiger et valider avant la mise en production ; la fixture `app:seed-dev` suffit en développement et en test (D-041).
 - **Production** : fournisseur VPS, outil de supervision et rétention des sauvegardes à préciser avant la phase 7 (D-033).
@@ -165,6 +186,19 @@
 - CI GitHub Actions validée le 2026-12-27 (exécution `52161165229` sur `7f7d274`) : jobs backend (PHPUnit) et frontend (build + Vitest) verts.
 - Décisions ajoutées ou modifiées : aucune (application de D-036 à D-041).
 - Blocages : inchangés (credentials MTN MoMo/SMS et tunnel webhook pour la phase 3 ; contenu juridique `v1` des CGU et points d'infrastructure avant production).
+
+### 2026-12-30 — Phase 3 : paiements MTN MoMo implémentés
+
+- Décisions ajoutées : D-042 (contrat provider MTN, sandbox/production, 202 ≠ encaissement), D-043 (webhook : journalisation, dédup `sha256`, revérification systématique), D-044 (schéma paiements/anomalies, `Idempotency-Key`, verrous, quarantaine, rate limiters), D-045 (grand livre partie double immuable + `app:payments:check-invariants`), D-046 (réconciliation `scheduler_default` toutes les 5 minutes partageant le service de confirmation).
+- Domaine pur `Domain/Payment` (règles de paiement, écritures de grand livre) et provider `PaymentProviderInterface`/`MtnMomoProvider`/`ConfiguredPaymentProvider`/`FakePaymentProvider` (OAuth caché, retry 401, statuts normalisés, refus 4xx vs erreurs 5xx ambigües).
+- Entités/migrations : `Version20261230000000` (7 tables + unicités d'idempotence) et `Version20261230000001` (trigger d'immuabilité de `ledger_entries`) ; `doctrine:schema:validate` OK après correction du mapping `PaymentAllocation` (`inversedBy`).
+- Services : `PaymentService` (initiation idempotente, soumission hors transaction), `PaymentConfirmationService` (chemin unique de crédit, verrou carte, flush avant commit, anomalies sans crédit), `LedgerService` (écritures équilibrées + invariants), `PaymentReconciliationService`.
+- API et webhook : `POST /api/cards/{id}/payments`, `GET /api/payments/{id}`, `POST /api/webhooks/mtn` (publique, rate-limitée, dédup, revérification).
+- Scheduler : transport `scheduler_default` ajouté à `messenger.yaml`, `RecurringMessage::every('5 minutes')`, commande `app:payments:reconcile` + `app:payments:check-invariants`.
+- EasyAdmin : écrans en lecture seule « Paiements », « Événements webhook », « Anomalies de paiement ».
+- Tests : **104 tests PHPUnit / 648 assertions** verts (phase 2 non régressée : 62 tests toujours présents), dont 14 unitaires paiement/provider et 22 fonctionnels paiements ; `lint:container`, migrations et `doctrine:schema:validate` OK. Correctifs au passage : namespace `MockResponse` (`Symfony\Component\HttpClient\Response\MockResponse`), `Application` Symfony pour les testeurs de commande, DQL `JOIN i.card c`, invariants limités aux paiements confirmés, répartition d'allocations attendue (143/143/14 sur 4 échéances).
+- Documentation : `DECISIONS.md` (D-042 à D-046), `ARCHITECTURE.md` (flux 5.2, tables, routes, §9 provider, §10 sécurité, arborescence, §12 environnement, §13 tests), `README.md` (scheduler, variables MTN), `AGENTS.md` (état, décisions de phase 3, tests), `PROGRESSION.md`.
+- Blocages : identiques — credentials MTN sandbox + tunnel webhook + doc officielle MTN/XAF (sous-phase 3.7), CGU `v1`, MTN SMS, VPS/supervision.
 
 ## Modèle de mise à jour
 

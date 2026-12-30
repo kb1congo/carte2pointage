@@ -28,5 +28,8 @@ final class DashboardController extends AbstractDashboardController
         yield MenuItem::linkTo(UserCrudController::class, 'Utilisateurs', 'fa fa-users');
         yield MenuItem::linkTo(CardSettingsCrudController::class, 'Paramètres des cartes', 'fa fa-sliders');
         yield MenuItem::linkTo(TermsVersionCrudController::class, 'CGU', 'fa fa-file-contract');
+        yield MenuItem::linkTo(PaymentCrudController::class, 'Paiements', 'fa fa-money-bill');
+        yield MenuItem::linkTo(WebhookEventCrudController::class, 'Événements webhook', 'fa fa-plug');
+        yield MenuItem::linkTo(PaymentAnomalyCrudController::class, 'Anomalies de paiement', 'fa fa-triangle-exclamation');
     }
 }

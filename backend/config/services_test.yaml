@@ -6,3 +6,5 @@ services:
     App\Tests\Support\RecordingSmsSender: ~
 
     App\Provider\Sms\SmsSenderInterface: '@App\Tests\Support\RecordingSmsSender'
+
+    App\Provider\Payment\PaymentProviderInterface: '@App\Provider\Payment\FakePaymentProvider'

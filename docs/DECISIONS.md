@@ -453,6 +453,76 @@
   - **Contenu juridique** : le texte définitif de `v1` doit être rédigé et validé avant la mise en production ; aucun texte juridique provisoire n'est publié en production. En développement et test, une fixture est autorisée.
 - **Conséquences** : Les preuves d'acceptation restent rattachées à un texte exact et ne sont jamais écrasées. Un client ayant accepté une version obsolète doit accepter la version courante avant de créer ou renouveler une carte. L'écran admin des CGU permet de créer une nouvelle version, sans édition ni suppression des versions publiées.
 
+## D-042 — Contrat du fournisseur de paiement MTN MoMo Collections (sandbox / production)
+
+- **Date** : 2026-12-30
+- **Statut** : Acceptée
+- **Contexte** : La phase 3 doit intégrer MTN MoMo Collections (option A, demande de paiement sur le téléphone) sans jamais confondre acceptation technique et encaissement, et sans bloquer le développement sur des credentials absents (D-025 pour le parallèle SMS).
+- **Décision** :
+  - **Contrat** : interface `PaymentProviderInterface` avec deux opérations de paiement — `requestCollection(CollectionRequest)` (demande de paiement) et `getCollectionStatus(reference)` (lecture du statut) — plus les opérations de décaissement de la phase 5 (`disburse`, `getDisbursementStatus`) au moment de leur implémentation. Le contrat est isolé du domaine : le domaine ne connaît ni HTTP ni MTN.
+  - **Sémantique** : une réponse positive de `requestCollection` (HTTP 202) signifie uniquement que la demande a été acceptée par le fournisseur ; elle n'est **jamais** traitée comme un encaissement. Seule une lecture `getCollectionStatus` renvoyant `SUCCESSFUL` (revérifiée à chaque confirmation) autorise un crédit.
+  - **Normalisation des statuts** : `pending`, `successful`, `failed`, `timeout`, `not_found`, `unknown` ; un statut non reconnu (`unknown`) n'est jamais créditée.
+  - **Environnements distincts** : `MTN_MOMO_ENV` (`sandbox` ou `production`), `MTN_MOMO_BASE_URL`, `MTN_MOMO_TARGET_ENVIRONMENT`, `MTN_MOMO_SUBSCRIPTION_KEY`, `MTN_MOMO_API_USER`, `MTN_MOMO_API_KEY`, `MTN_MOMO_CALLBACK_URL`, `MTN_MOMO_CURRENCY` (XAF). Sélection par `PAYMENT_DRIVER` (`fake` ou `mtn`) via `ConfiguredPaymentProvider` : en production (`APP_ENV=prod`), `PAYMENT_DRIVER` doit valoir `mtn` et `MTN_MOMO_ENV` doit valoir `production`, sinon le service refuse de démarrer.
+  - **Driver simulé** : `FakePaymentProvider` pour le développement et les tests, sans aucun paiement réel ; il permet de piloter `successful`, `failed`, `timeout`, `pending`, les refus et les pannes réseau. En production, le driver `fake` est interdit.
+  - **Authentification et erreurs** : OAuth2 (`client_credentials`) avec jeton mis en cache et une nouvelle tentative après HTTP 401 ; refus 4xx = refus définitif de la demande ; 5xx/timeout = erreur technique **ambiguë** qui ne conclut jamais à un échec (le paiement reste `pending` et sera réconcilié).
+  - **Credentials** : uniquement en variables d'environnement, jamais dans Git ni dans la CI ; le contenu réel des URLs, en-têtes, format MSISDN et codes d'erreur MTN reste à confronter à la documentation officielle avant la mise en production (sous-phase de validation sandbox).
+- **Conséquences** : Le cœur du flux (initiation, webhook, réconciliation, imputation, grand livre) est développé et testé sans credentials ; seul le branchement réel MTN (sandbox puis production) reste ouvert. XAF n'est pas confirmé accepté en production par MTN Congo : la validation reste une condition de mise en production.
+
+## D-043 — Webhook : journalisation, déduplication et revérification systématique
+
+- **Date** : 2026-12-30
+- **Statut** : Acceptée
+- **Contexte** : Un callback HTTP peut être dupliqué, retardé, falsifié ou reçu pour un paiement déjà traité ; D-038 interdit toute double imputation (précise D-038).
+- **Décision** :
+  - **Route publique** : `POST /api/webhooks/mtn` est en `PUBLIC_ACCESS` (hors JWT) et rate-limitée par IP (`payment_webhook`), car MTN appelle l'endpoint sans jeton applicatif.
+  - **Journalisation d'abord** : chaque corps brut reçu est journalisé dans `webhook_events` avec une clé de déduplication `sha256(corps brut)` ; la contrainte d'unicité `(provider, dedup_key)` garantit qu'un callback rejoué est rejeté sans aucun effet (`duplicate: true`).
+  - **Le callback ne crédite jamais** : après journalisation, le serveur **re-consulte** `getCollectionStatus` auprès de MTN avec la référence extraite du corps ; c'est cette lecture qui alimente le service de confirmation. Le contenu du callback ne sert qu'à la journalisation et à l'extraction de la référence.
+  - **Réponse** : accusé de réception rapide (`200`) avec l'issue (`confirmed`, `already_confirmed`, `pending`, `failed`, `expired`, `anomaly`, `ignored`) ; si la revérification échoue techniquement, le serveur répond quand même `200 {verified: false}` pour éviter une tempête de rejeux, et la réconciliation rattrape le paiement.
+  - **Échec de validation** : corps JSON invalide ou référence absente → `400` sans écriture.
+  - **Événement traité** : statuts `received`, `processed`, `ignored`, `failed`, `anomaly` avec le lien vers l'intention/paiement et le motif éventuel.
+- **Conséquences** : Un webhook falsifié ou dupliqué ne peut pas créditer un paiement ; l'idempotence est double (clé de dédup + transition unique `pending → confirmed` sous verrou).
+
+## D-044 — Schéma des paiements, Idempotency-Key et quarantaine des anomalies
+
+- **Date** : 2026-12-30
+- **Statut** : Acceptée
+- **Contexte** : Modèle de données de la phase 3 (précise D-038 et D-044 planifié).
+- **Décision** :
+  - **Tables** : `payment_intents` (demande envoyée au fournisseur : référence externe unique UUID, `idempotency_key`, montant, devise, statut `pending|submitted|confirmed|failed|expired`, `expires_at`, `submitted_at`, `closed_at`, `last_error`), `payments` (suivi interne 1:1 avec l'intention : statut `pending|confirmed|failed|expired|anomaly`, `provider_transaction_id` unique, `credit_amount`, `confirmed_at`, `provider_payload`), `payment_allocations` (lien paiement → échéance, unique par couple), `webhook_events` (journal + dédup), `payment_anomalies` (quarantaine), `ledger_accounts` / `ledger_entries` (D-045).
+  - **Statuts de paiement** : `pending` (aucun effet comptable), `confirmed` (seule transition créditrice), `failed`, `expired`, `anomaly` (mise en quarantaine, traitement en phase 6).
+  - **Idempotence côté client** : en-tête `Idempotency-Key` (ou champ `idempotency_key`) unique par utilisateur — contrainte `(user_id, idempotency_key)` ; une rejeu avec la même clé et les mêmes paramètres renvoie le paiement existant, un conflit de paramètres renvoie `409 IDEMPOTENCY_KEY_CONFLICT`.
+  - **Verrous** : chaque confirmation verrouille la carte (`SELECT ... FOR UPDATE`) dans un ordre fixe (carte → intention → paiement), relit les entités après verrou, puis exécute transition, imputation, statuts de carte, grand livre et audit dans **une seule** transaction avec flush explicite avant clôture.
+  - **Quarantaine sans crédit** : `amount_mismatch`, `currency_mismatch`, `card_not_payable`, `conflicting_transaction`, `unknown_reference`, `provider_not_found`, `invalid_status`, `status_inconsistent` → création d'une `payment_anomalie`, aucun crédit, aucune modification d'échéance ni de carte ; l'admin la traite en phase 6 (remboursement ou décision tracée).
+  - **Limites de débit** : `payment_create` (10 / 5 minutes par utilisateur) et `payment_webhook` (120 / minute par IP).
+- **Conséquences** : Aucune double imputation possible (verrou + unicités), aucune écriture fantôme, et chaque confirmation incohérente est traçable sans effet comptable.
+
+## D-045 — Grand livre en partie double, équilibré et immuable
+
+- **Date** : 2026-12-30
+- **Statut** : Acceptée
+- **Contexte** : `ARCHITECTURE.md` §6 impose des écritures équilibrées et immuables ; il faut préciser comptes, écritures et contrôles (précise D-038).
+- **Décision** :
+  - **Comptes** : `mtn:collections` (actif, encaissements MTN) et, par carte, `card:{id}:savings` (épargne, passif) et `card:{id}:credit` (solde crédit, passif) ; codes générés par `LedgerAccountCode`, comptes créés à la première écriture avec insertion insensible à la concurrence (`ON CONFLICT (code) DO NOTHING`).
+  - **Écriture type d'un paiement confirmé** : débit `mtn:collections` = montant encaissé ; crédit `card:{id}:savings` = part imputée ; crédit `card:{id}:credit` = part versée au solde crédit (si > 0). L'écriture est toujours équilibrée (débits = crédits), portée par un `transaction_ref` UUID.
+  - **Modèle** : chaque ligne porte `source_type` (`payment`), `source_id`, `entry_key` (`encaissement`, `epargne`, `solde_credit`), sens (`debit`/`credit`), montant entier XAF, devise et date d'occurrence ; unicité `(source_type, source_id, entry_key)` — une écriture ne peut être produite qu'une fois par paiement.
+  - **Immuabilité** : ni UPDATE ni DELETE sur `ledger_entries`, garantis par un trigger PostgreSQL (`trg_ledger_entries_immutable`, migration `Version20261230000001`) ; une correction se fait par écriture inverse tracée.
+  - **Soldes dérivés** : les soldes ne sont jamais stockés en double du grand livre ; ils sont calculés à partir des écritures et confrontés aux champs métier.
+  - **Contrôles** : commande `app:payments:check-invariants` vérifie (a) l'équilibre de chaque `transaction_ref`, (b) épargne au grand livre = somme des `amount_paid`, solde crédit au grand livre = `credit_balance`, (c) `credit + somme(amount_paid) = somme(paiements confirmés)` par carte, (d) pour un paiement confirmé `imputé + crédit = montant` et pour un paiement non confirmé aucune écriture, (e) bornes et statuts des échéances. Code retour `1` en cas de violation.
+- **Conséquences** : Le grand livre devient la référence de tout rapprochement financier ; toute corruption métier est détectable par une commande automatisable (supervision, phase 7).
+
+## D-046 — Réconciliation programmée partageant le service de confirmation
+
+- **Date** : 2026-12-30
+- **Statut** : Acceptée
+- **Contexte** : Le webhook peut manquer, arriver tard ou échouer ; D-038 impose une confirmation unique et idempotente quel que soit le chemin (précise D-038, D-043).
+- **Décision** :
+  - **Service unique** : webhook et réconciliation appellent tous deux `PaymentConfirmationService::confirm()` ; il n'existe qu'un seul chemin de crédit, donc aucun double effet possible entre les deux.
+  - **Déclencheurs** : transport `scheduler_default: 'schedule://default'` avec `RecurringMessage::every('5 minutes', new ReconcilePaymentsMessage())` dans `App\Schedule` (conteneur `scheduler` de Compose consomme `scheduler_default`), plus la commande manuelle `app:payments:reconcile --limit=N` pour le diagnostic.
+  - **Sélection** : intentions `pending` ou `submitted` dont le paiement associé est encore `pending`, soumises (ou créées) depuis plus de `PAYMENT_RECONCILE_AFTER_SECONDS` (60 s par défaut) ou déjà expirées ; plafond `--limit` (50 par défaut).
+  - **Décisions** : `SUCCESSFUL` → confirmation ; `FAILED` → échec ; `PENDING`/`timeout` → `pending` tant que l'intention n'est pas expirée, `expired` ensuite ; erreur technique → statistique `errors`, `last_error` renseigné et nouvel essai à la prochaine exécution (jamais de conclusion hâtive).
+  - **Retour** : la commande affiche les compteurs (`traité`, `confirmé`, `déjà confirmé`, `en attente`, `échoué`, `expiré`, `anomalie`, `erreur`) et reste en succès tant que l'exécution est techniquement valide.
+- **Conséquences** : Un paiement sans webhook converge vers la bonne issue en quelques minutes, et l'exécution répétée reste sans effet (idempotence prouvée par les tests).
+
 ---
 
 ## Décisions remplacées (archive)

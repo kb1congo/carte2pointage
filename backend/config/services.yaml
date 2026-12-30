@@ -16,6 +16,38 @@ services:
 
     App\Provider\Sms\SmsSenderInterface: '@App\Provider\Sms\ConfiguredSmsSender'
 
+    App\Provider\Payment\PaymentProviderInterface: '@App\Provider\Payment\ConfiguredPaymentProvider'
+
+    App\Provider\Payment\ConfiguredPaymentProvider:
+        arguments:
+            $driver: '%env(PAYMENT_DRIVER)%'
+            $appEnv: '%kernel.environment%'
+            $mtnEnvironment: '%env(MTN_MOMO_ENV)%'
+
+    App\Provider\Payment\MtnMomoProvider:
+        arguments:
+            $apiUrl: '%env(MTN_MOMO_BASE_URL)%'
+            $subscriptionKey: '%env(MTN_MOMO_SUBSCRIPTION_KEY)%'
+            $apiUser: '%env(MTN_MOMO_API_USER)%'
+            $apiKey: '%env(MTN_MOMO_API_KEY)%'
+            $targetEnvironment: '%env(MTN_MOMO_TARGET_ENVIRONMENT)%'
+            $callbackUrl: '%env(MTN_MOMO_CALLBACK_URL)%'
+
+    App\Service\Payment\PaymentService:
+        arguments:
+            $currency: '%env(MTN_MOMO_CURRENCY)%'
+            $callbackUrl: '%env(MTN_MOMO_CALLBACK_URL)%'
+            $intentTtlSeconds: '%env(int:PAYMENT_INTENT_TTL_SECONDS)%'
+
+    App\Service\Payment\PaymentReconciliationService:
+        arguments:
+            $reconcileAfterSeconds: '%env(int:PAYMENT_RECONCILE_AFTER_SECONDS)%'
+
+    App\Service\Payment\PaymentRateLimiter:
+        arguments:
+            $createLimiter: '@limiter.payment_create'
+            $webhookLimiter: '@limiter.payment_webhook'
+
     App\Provider\Sms\ConfiguredSmsSender:
         arguments:
             $driver: '%env(SMS_DRIVER)%'

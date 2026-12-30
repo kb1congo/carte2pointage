@@ -101,19 +101,19 @@ Les règles pures (calcul d'échéances, frais, imputation, renouvellement) sont
 
 ### 5.2 Paiement MTN (option A)
 
-1. Le client initie un paiement depuis la carte ; une carte `complete` refuse toute nouvelle demande. Le montant doit être supérieur ou égal au reste dû de l'échéance impayée la plus ancienne (D-038).
-2. L'API crée un `payment_intent` avec une référence externe unique.
-3. Le service MTN appelle Collections pour demander le paiement.
+1. Le client initie un paiement (`POST /api/cards/{id}/payments`) avec un montant entier XAF et, le cas échéant, un en-tête `Idempotency-Key`. Le montant doit être supérieur ou égal au reste dû de l'échéance impayée la plus ancienne (D-038) ; une carte `complete`, `closed` ou `renewed` refuse toute nouvelle demande. Une limitation de débit (`payment_create`) s'applique par utilisateur.
+2. Dans une transaction avec verrou `SELECT ... FOR UPDATE` sur la carte, le serveur recalcule le minimum sous verrou, crée un `payment_intent` (référence externe unique UUID, `expires_at`) et le `payment` associé au statut `pending`, sans écriture comptable. Un `Idempotency-Key` déjà utilisé avec les mêmes paramètres renvoie le paiement existant (`409 IDEMPOTENCY_KEY_CONFLICT` sinon).
+3. Hors transaction, le service MTN appelle Collections (`requestToPay`). Un refus définitif (4xx) clôture le paiement en `failed` (`502 PAYMENT_PROVIDER_REJECTED`) ; une erreur technique ambigüe laisse le paiement `pending` (`last_error` renseigné) et sera réconciliée.
 4. Le client valide sur son téléphone.
-5. MTN appelle le webhook.
-6. Le handler vérifie et journalise l'événement, puis, dans une transaction avec verrouillage/mise à jour conditionnelle :
-   - marque l'intention/paiement confirmé (`pending → confirmed`, transition unique) et enregistre la date locale du dernier paiement confirmé ;
-   - impute le montant sur les échéances dans l'ordre et met à jour leurs statuts `pending`/`partial`/`paid` ;
-   - verse le surplus éventuel au solde crédit de la carte ;
-   - passe la carte `complete` si toutes les échéances sont intégralement soldées, sinon réactive une carte `dormant` en `active` ;
-   - écrit les mouvements de grand livre.
-7. Si aucun webhook n'arrive, un job de réconciliation interroge MTN et passe par le même service de confirmation idempotent.
-8. Toute opération est idempotente : contraintes d'unicité sur l'identifiant de transaction fournisseur, la référence externe de l'intention et l'identifiant d'événement webhook ; un événement ou paiement déjà traité renvoie le résultat existant sans nouvel effet. Une confirmation incohérente (montant ou carte) est mise en anomalie/quarantaine sans crédit automatique.
+5. MTN appelle le webhook `POST /api/webhooks/mtn` (route publique, rate-limitée par IP). Le corps brut est journalisé dans `webhook_events` avec une clé `sha256` unique (rejeu → `duplicate: true`, aucun effet) ; le serveur **re-consulte ensuite** `getCollectionStatus` auprès de MTN : le callback seul ne crédite jamais (D-043).
+6. La confirmation passe par `PaymentConfirmationService` (webhook et réconciliation partagent ce service) : verrou de la carte dans un ordre fixe, relecture des entités, puis dans une seule transaction :
+   - transition unique `pending → confirmed` (sinon `already_confirmed` ou anomalie) et date du dernier paiement confirmé ;
+   - imputation chronologique du montant sur les échéances (`pending`/`partial`/`paid`) via le domaine `AllocationCalculator` ;
+   - versement du surplus éventuel au solde crédit de la carte ;
+   - passage de la carte `complete` si toutes les échéances sont intégralement soldées, sinon réactivation d'une carte `dormant` en `active` ;
+   - écritures de grand livre équilibrées et audit.
+7. Si aucun webhook n'arrive, la réconciliation (scheduler toutes les 5 minutes + commande `app:payments:reconcile`) interroge MTN et appelle le même service de confirmation (D-046).
+8. Toute opération est idempotente : unicités sur la référence externe, la transaction fournisseur, l'événement webhook et `(source_type, source_id, entry_key)` au grand livre. Une confirmation incohérente (montant, devise, carte, transaction en conflit, référence inconnue ou absente, statut invalide) est mise en quarantaine dans `payment_anomalies` **sans aucun crédit** ; l'administrateur la traite en phase 6.
 
 ### 5.3 Clôture et retrait
 
@@ -198,16 +198,20 @@ Invariants : `target_amount = base_target_amount + carried_amount`, `base_target
 Carte, numéro d'ordre, date d'échéance (`DATE` locale), montant dû, montant payé, statut (`pending`, `partial`, `paid`).
 
 ### `payment_intents`
-Carte, montant, référence externe unique, statut, expiration.
+Carte, montant, référence externe unique (UUID envoyé à MTN), clé d'idempotence par utilisateur, statut (`pending`/`submitted`/`confirmed`/`failed`/`expired`), expiration, soumission, dernière erreur.
 
 ### `payments`
-Utilisateur, carte, opérateur, identifiant de transaction fournisseur, montant, statut, date de paiement, payload brut.
+Utilisateur, carte, opérateur, identifiant de transaction fournisseur unique, montant, devise, statut (`pending`/`confirmed`/`failed`/`expired`/`anomaly`), part en solde crédit, date de confirmation, payload brut ; unicité avec l'intention.
 
 ### `payment_allocations`
-Lien paiement → échéance avec montant imputé.
+Lien `payments` → `installments` avec le montant imputé ; unicité `(payment_id, installment_id)`.
+
+### `payment_anomalies`
+
+Confirmations mises en quarantaine sans crédit automatique (D-038, D-044) : `provider`, `reason_code` (`unknown_reference`, `amount_mismatch`, `currency_mismatch`, `card_not_payable`, `conflicting_transaction`, `provider_not_found`, `invalid_status`, `status_inconsistent`), `details` (JSON), montant/devise/référence/transaction, liens vers intention, paiement, carte et événement webhook, `status` (`open`/`resolved`), `resolved_at`, `resolution_note`. Traitement des anomalies en phase 6.
 
 ### `ledger_accounts` / `ledger_entries`
-Comptes et écritures équilibrées, références vers l'objet source.
+Comptes (`mtn:collections`, `card:{id}:savings`, `card:{id}:credit`) et écritures équilibrées (débits = crédits) référençant l'objet source `(source_type, source_id, entry_key)` ; immuables en base (trigger PostgreSQL, D-045).
 
 ### `withdrawals`
 Carte, montant brut, frais, montant net, opérateur, transaction fournisseur, statut, statut de relance.
@@ -219,7 +223,7 @@ Carte d'origine, nouvelle carte, objectif initial de référence, solde reporté
 Utilisateur, type, payload, lu/non lu, envoyé le.
 
 ### `webhook_events`
-Fournisseur, identifiant d'événement, payload, statut de traitement, idempotence.
+Fournisseur, identifiant d'événement, clé de déduplication `sha256` du corps brut (unique par fournisseur), payload, statut de traitement, liens intention/paiement, erreur ; sert d'accusé de réception et de journal d'idempotence (D-043).
 
 ### `audit_logs`
 Acteur, action, entité, valeurs avant/après, IP, user-agent, date.
@@ -237,6 +241,7 @@ Routes publiques :
 - `POST /api/auth/resend-otp`
 - `POST /api/auth/login`
 - `POST /api/auth/logout` (réponse 204 ; le client supprime son jeton local)
+- `POST /api/webhooks/mtn` (phase 3, callback MTN MoMo : rate-limitée par IP, déduplication par `sha256` du corps, revérification du statut avant toute confirmation, D-043)
 
 Routes client authentifiées :
 
@@ -247,38 +252,36 @@ Routes client authentifiées :
 - `GET /api/cards/{id}` (phase 2, carte de l'utilisateur connecté)
 - `GET /api/cards/{id}/installments` (phase 2, échéances de la carte)
 - `GET /api/cards/{id}/renewal-quote` (phase 2, devis de renouvellement, D-040 ; `422 RENEWAL_NOT_ELIGIBLE` si les conditions ne sont pas remplies)
+- `POST /api/cards/{id}/payments` (phase 3, initiation d'un paiement MTN : montant entier XAF ≥ reste dû, en-tête `Idempotency-Key` optionnel, `422 PAYMENT_BELOW_MINIMUM` / `PAYMENT_AMOUNT_INVALID` / `CARD_NOT_PAYABLE`, `409 IDEMPOTENCY_KEY_CONFLICT`, `502 PAYMENT_PROVIDER_REJECTED`, D-038, D-044)
+- `GET /api/payments/{id}` (phase 3, paiement de l'utilisateur connecté : statut, imputations, montant confirmé/crédité, `404` sinon)
 
 Les erreurs métier des cartes renvoient un code stable dans le champ `code` (`BELOW_MINIMUM`, `TARGET_NOT_ACCEPTED`, `TARGET_CHANGED`, `TERMS_NOT_ACCEPTED`, `TERMS_VERSION_CHANGED`, `TERMS_VERSION_UNAVAILABLE`, `CARD_LIMIT_REACHED`, `RENEWAL_NOT_ELIGIBLE`).
 
 Routes client prévues pour les phases suivantes :
 
-- `POST /api/cards/{id}/payments` (phase 3)
-- `GET /api/payments/{id}` (phase 3)
 - `POST /api/cards/{id}/close` (phase 5)
 - `POST /api/cards/{id}/renew` (phase 5, exige la version courante des CGU)
 - `GET /api/notifications`
 
-Webhook prévu :
-
-- `POST /api/webhooks/mtn`
-
-Back-office : EasyAdmin sur `/admin` (tableau de bord et gestion des utilisateurs en phase 1 ; en phase 2, « Paramètres des cartes » en modification seule avec audit et « CGU » en création de nouvelles versions uniquement, sans édition ni suppression ; les autres écrans arrivent avec les phases métier).
+Back-office : EasyAdmin sur `/admin` (tableau de bord et gestion des utilisateurs en phase 1 ; « Paramètres des cartes » en modification seule avec audit et « CGU » en création de nouvelles versions uniquement en phase 2 ; en phase 3, écrans **en lecture seule** « Paiements », « Événements webhook » et « Anomalies de paiement » — aucun solde ni paiement modifiable manuellement, le traitement des anomalies arrive en phase 6).
 
 ## 9. Fournisseurs de paiement
 
-Une interface commune `PaymentProvider` isole le domaine des opérateurs :
+Une interface commune isole le domaine des opérateurs (`App\Provider\Payment\PaymentProviderInterface`, D-042) :
 
-- `requestCollection(...)` : demander un paiement ;
-- `getCollectionStatus(...)` : vérifier un paiement ;
-- `disburse(...)` : envoyer un retrait ;
-- `getDisbursementStatus(...)` : vérifier un retrait ;
-- `verifyWebhook(...)` : vérifier un événement entrant.
+- `requestCollection(CollectionRequest)` : demander un paiement — une réponse positive n'est jamais un encaissement ;
+- `getCollectionStatus(reference)` : lire le statut réel d'un paiement (seule source d'un crédit) ;
+- `disburse(...)` et `getDisbursementStatus(...)` : retraits (phase 5) ;
+- la vérification des webhooks n'est pas déléguée au fournisseur : elle consiste à re-consulter `getCollectionStatus` (D-043).
 
-Implémentations prévues :
+Implémentations :
 
-- `MtnMomoProvider` au MVP ;
-- `AirtelMoneyProvider` en V2 ;
-- paiement manuel avec référence en complément en V2.
+- `MtnMomoProvider` : MTN MoMo Collections, OAuth2 mis en cache avec nouvelle tentative après 401, statuts normalisés (`pending`/`successful`/`failed`/`timeout`/`not_found`/`unknown`), erreurs techniques séparées des refus définitifs ;
+- `ConfiguredPaymentProvider` : sélection par `PAYMENT_DRIVER` (`fake`/`mtn`) avec garde-fous de production (`PAYMENT_DRIVER=mtn` et `MTN_MOMO_ENV=production` obligatoires, symétrie de `SMS_DRIVER`, D-025/D-042) ;
+- `FakePaymentProvider` : simulation pilotable pour le développement et les tests, sans paiement réel ;
+- `AirtelMoneyProvider` en V2 ; paiement manuel avec référence en complément en V2.
+
+Variables d'environnement : `PAYMENT_DRIVER`, `MTN_MOMO_ENV`, `MTN_MOMO_BASE_URL`, `MTN_MOMO_SUBSCRIPTION_KEY`, `MTN_MOMO_API_USER`, `MTN_MOMO_API_KEY`, `MTN_MOMO_CALLBACK_URL`, `MTN_MOMO_TARGET_ENVIRONMENT`, `MTN_MOMO_CURRENCY`, `PAYMENT_INTENT_TTL_SECONDS`, `PAYMENT_RECONCILE_AFTER_SECONDS` — credentials uniquement en variables d'environnement, jamais dans Git ni dans la CI. Les URLs, en-têtes, format MSISDN et codes d'erreur MTN doivent être confrontés à la documentation officielle avant la mise en production ; l'acceptation de XAF en production par MTN Congo reste à confirmer.
 
 Pour les SMS, une interface `SmsSenderInterface` est en place : `LogSmsSender` journalise les messages, y compris le code OTP, en développement (`SMS_DRIVER=log`) ; `MtnSmsSender` appelle l'API HTTP MTN SMS (`SMS_DRIVER=mtn`) sans modifier le code appelant (D-025). L'envoi réel MTN reste à valider avec les credentials et le format définitif de l'API en phase 3/production ; en production, `SMS_DRIVER=mtn` est obligatoire.
 
@@ -287,8 +290,8 @@ Pour les SMS, une interface `SmsSenderInterface` est en place : `LogSmsSender` j
 - Hachage Argon2id, OTP hachés (HMAC) et à expiration courte (10 minutes, 5 tentatives par code).
 - API sans état par JWT `Bearer` (D-024) ; jeton stocké dans `localStorage` côté navigateur. Risque XSS accepté explicitement ; mitigations attendues : CSP stricte, échappement systématique, durée de vie limitée. Le back-office EasyAdmin conserve une session par cookie `HttpOnly`, `Secure`, `SameSite` et protection CSRF.
 - Rôles et voters Symfony ; séparation client/admin.
-- Limitation de débit sur inscription, connexion, envoi et vérification OTP (rate limiter Symfony).
-- Webhooks : vérification, idempotence, journalisation, réconciliation par polling.
+- Limitation de débit sur inscription, connexion, envoi et vérification OTP, sur l'initiation d'un paiement (`payment_create`, 10 / 5 minutes par utilisateur) et sur le webhook (`payment_webhook`, 120 / minute par IP) (rate limiter Symfony).
+- Webhooks : route publique sans JWT, journalisation, déduplication par hash du corps, revérification du statut fournisseur, idempotence, réconciliation par polling (D-043, D-046).
 - Secrets en variables d'environnement, jamais dans Git.
 - Sauvegardes PostgreSQL chiffrées, restauration testée.
 - Audit des actions sensibles (`audit_logs`).
@@ -318,13 +321,18 @@ carte2pointage/
           AuthController.php
           CardController.php
           HealthController.php
+          PaymentController.php
+          PaymentWebhookController.php
           TermsController.php
         Admin/
           AdminSecurityController.php
           CardSettingsCrudController.php
           DashboardController.php
+          PaymentAnomalyCrudController.php
+          PaymentCrudController.php
           TermsVersionCrudController.php
           UserCrudController.php
+          WebhookEventCrudController.php
       Domain/
         Card/
           AllocationCalculator.php
@@ -347,6 +355,16 @@ carte2pointage/
           RenewalQuote.php
           Schedule.php
           ScheduleCalculator.php
+        Payment/
+          InvalidPaymentRuleException.php
+          LedgerAccountCode.php
+          LedgerEntryLine.php
+          LedgerPosting.php
+          PaymentAnomalyReason.php
+          PaymentIntentStatus.php
+          PaymentRules.php
+          PaymentStatus.php
+          WebhookEventStatus.php
       Entity/
         User.php
         PhoneVerification.php
@@ -356,6 +374,13 @@ carte2pointage/
         Card.php
         Installment.php
         CardRenewal.php
+        PaymentIntent.php
+        Payment.php
+        PaymentAllocation.php
+        WebhookEvent.php
+        PaymentAnomaly.php
+        LedgerAccount.php
+        LedgerEntry.php
       Repository/
         UserRepository.php
         PhoneVerificationRepository.php
@@ -365,6 +390,13 @@ carte2pointage/
         CardRepository.php
         InstallmentRepository.php
         CardRenewalRepository.php
+        PaymentIntentRepository.php
+        PaymentRepository.php
+        PaymentAllocationRepository.php
+        WebhookEventRepository.php
+        PaymentAnomalyRepository.php
+        LedgerAccountRepository.php
+        LedgerEntryRepository.php
       Dto/
         LoginRequest.php
         RegisterRequest.php
@@ -388,6 +420,15 @@ carte2pointage/
         Card/
           CardService.php
           CardSettingsProvider.php
+        Ledger/
+          LedgerService.php
+        Payment/
+          ConfirmationResult.php
+          PaymentConfirmationService.php
+          PaymentRateLimiter.php
+          PaymentReconciliationService.php
+          PaymentReferenceGenerator.php
+          PaymentService.php
         Dev/
           DevDataSeeder.php
         Terms/
@@ -398,9 +439,26 @@ carte2pointage/
           LogSmsSender.php
           MtnSmsSender.php
           ConfiguredSmsSender.php
+        Payment/
+          PaymentProviderInterface.php
+          ProviderStatus.php
+          MtnMomoProvider.php
+          ConfiguredPaymentProvider.php
+          FakePaymentProvider.php
+          PaymentProviderException.php
+          Dto/
+            CollectionRequest.php
+            CollectionRequestResult.php
+            CollectionStatusResult.php
+      Message/
+        ReconcilePaymentsMessage.php
+        Handler/
+          ReconcilePaymentsMessageHandler.php
       Command/
         CreateAdminCommand.php
         SeedDevDataCommand.php
+        ReconcilePaymentsCommand.php
+        CheckPaymentInvariantsCommand.php
       Schedule.php
       Kernel.php
     config/
@@ -425,6 +483,8 @@ carte2pointage/
       Version20261226000000.php
       Version20261227000000.php
       Version20261227000001.php
+      Version20261230000000.php
+      Version20261230000001.php
     templates/
       base.html.twig
       admin/dashboard.html.twig
@@ -432,6 +492,7 @@ carte2pointage/
       bootstrap.php
       Support/
         ApiTestCase.php
+        PaymentScenario.php
         RecordingSmsSender.php
       Unit/
         Domain/
@@ -441,12 +502,21 @@ carte2pointage/
             FeeCalculatorTest.php
             RenewalCalculatorTest.php
             ScheduleCalculatorTest.php
+          Payment/
+            LedgerPostingTest.php
+            PaymentRulesTest.php
+        Provider/
+          Payment/
+            MtnMomoProviderTest.php
       Functional/
         AdminCardTest.php
         AdminTest.php
         AuthTest.php
         CardTest.php
         HealthTest.php
+        PaymentTest.php
+        PaymentWebhookTest.php
+        PaymentReconciliationTest.php
     public/
       index.php
     composer.json
@@ -499,15 +569,19 @@ Services Docker Compose définis dans `compose.yaml` :
 
 Sur un dépôt neuf, `vendor/` absent impose `docker compose exec php composer install` avant de démarrer `worker` et `scheduler` (voir `README.md`). Les assets EasyAdmin (`public/bundles/easyadmin`) sont installés par les auto-scripts Composer.
 
-Pour recevoir les webhooks MTN en local, un tunnel (`cloudflared` ou `ngrok`) exposera l'endpoint du backend à la sandbox.
+En développement, `PAYMENT_DRIVER=fake` (aucun paiement réel) et `MTN_MOMO_ENV=sandbox` : le fournisseur simulé accepte les demandes et permet de piloter les statuts. Les variables `MTN_MOMO_*` réelles sont renseignées uniquement en variables d'environnement (`.env.local` ou environnement de production), jamais commitées. La réconciliation des paiements en attente tourne toutes les 5 minutes via le conteneur `scheduler` (D-046).
+
+Pour recevoir les webhooks MTN en local, un tunnel (`cloudflared` ou `ngrok`) exposera l'endpoint du backend à la sandbox ; son URL publique doit être renseignée dans `MTN_MOMO_CALLBACK_URL`.
 
 ## 13. Tests et qualité
 
-- Tests unitaires des règles financières : échéances, arrondis, frais, imputation, renouvellement.
-- Tests d'intégration : transactions PostgreSQL, idempotence des webhooks, concurrence.
-- Tests fonctionnels API : auth, cartes, paiements, clôture.
+- Tests unitaires des règles financières : échéances, arrondis, frais, imputation, renouvellement ; règles de paiement (`PaymentRules`) et écritures de grand livre (`LedgerPosting`).
+- Tests unitaires du fournisseur MTN avec `MockHttpClient` : soumission, cache du jeton, nouvelle tentative après 401, refus 4xx, erreur 5xx, lecture de statut sans flottant, référence inconnue, configuration incomplète.
+- Tests fonctionnels paiements : initiation en attente sans effet comptable, minimum et montant invalide, carte non payable, contrôle d'accès, `Idempotency-Key`, refus fournisseur, erreur technique ambiguë.
+- Tests fonctionnels webhook : confirmation après revérification, rejeu sans double imputation, montant incohérent en quarantaine sans crédit, référence inconnue, corps sans référence, statut `PENDING`.
+- Tests fonctionnels réconciliation et grand livre : confirmation sans webhook, idempotence d'une exécution répétée, expiration d'une intention, erreur technique sans conclusion, invariants comptables (détecte une corruption), immuabilité des écritures au niveau base.
 - Tests frontend : composants et parcours critiques.
-- Validé par la CI GitHub Actions le 2026-12-27 : PHPUnit sur PostgreSQL (`carte_pointage_test`) compte 62 tests / 346 assertions — 41 tests unitaires du domaine des cartes (échéances, devis, frais, imputation, renouvellement), 7 tests fonctionnels cartes/CGU, 3 tests fonctionnels d'administration et 11 tests de la phase 1 (inscription/OTP/connexion JWT, rôles, `/api/me`, limitation de débit, sécurité admin, CSRF, santé). `tests/bootstrap.php` force `APP_ENV=test` et dérive la base `_test` depuis `DATABASE_URL` ; `ApiTestCase` réinitialise le schéma PostgreSQL complet avant de recréer les tables depuis le mapping Doctrine. Vitest couvre un test de fumée et `npm run build` vérifie TypeScript/Vite. La CI GitHub Actions exécute migrations, PHPUnit, build et tests (D-035) ; l'audit des dépendances sera renforcé en phase 7.
+- Validé en local le 2026-12-30 : **104 tests PHPUnit / 648 assertions** sur PostgreSQL `carte_pointage_test` (phase 1 : 11, phase 2 : 41 unitaires + 7 cartes/CGU + 3 administration, phase 3 : 14 unitaires + 22 fonctionnels paiements). `tests/bootstrap.php` force `APP_ENV=test` et dérive la base `_test` depuis `DATABASE_URL` ; `ApiTestCase` réinitialise le schéma PostgreSQL complet avant de recréer les tables depuis le mapping Doctrine. Vitest couvre un test de fumée et `npm run build` vérifie TypeScript/Vite. La CI GitHub Actions exécute migrations, PHPUnit, build et tests (D-035) ; l'audit des dépendances sera renforcé en phase 7.
 
 ## 14. Cible de production
 
