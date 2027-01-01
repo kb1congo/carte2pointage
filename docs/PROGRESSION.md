@@ -5,10 +5,10 @@
 
 ## État actuel
 
-- **Dernière mise à jour** : 2026-12-30
-- **Phase courante** : Phase 3 — Paiements MTN MoMo (terminée localement le 2026-12-30, en attente de validation CI)
-- **Statut** : phases 1 et 2 terminées et validées par la CI GitHub Actions le 2026-12-27 (62 tests PHPUnit / 346 assertions à l'époque) ; phase 3 implémentée et validée localement le 2026-12-30 : **104 tests PHPUnit / 648 assertions** verts sur PostgreSQL `carte_pointage_test`, `doctrine:schema:validate` OK, frontend inchangé (1 test Vitest, build OK).
-- **Prochaine action** : committer/pousser la phase 3 et confirmer la CI GitHub Actions ; puis phase 4 (client PWA) ; en parallèle, obtenir les credentials MTN MoMo (sandbox) et le tunnel webhook pour la sous-phase de branchement réel, et préparer la validation du contenu des CGU `v1`.
+- **Dernière mise à jour** : 2027-01-01
+- **Phase courante** : Phase 3 terminée ; sous-phase 3.7 (branchement réel MTN) — audit de conformité réalisé le 2027-01-01 en lecture seule, rapport remis en attente de validation
+- **Statut** : phases 1 et 2 terminées et validées par la CI GitHub Actions le 2026-12-27 ; phase 3 terminée et validée par la CI GitHub Actions le 2026-12-30 (exécution `52699966521` sur `aa9ad1c`) : **104 tests PHPUnit / 648 assertions**, `doctrine:schema:validate` OK, frontend inchangé (1 test Vitest, build OK). Sous-phase 3.7 : audit code vs documentation officielle MTN effectué le 2027-01-01 (aucune modification de code, en attente de validation).
+- **Prochaine action** : obtenir la validation du rapport d'audit 3.7, appliquer les corrections (D-047), puis obtenir les credentials MTN MoMo (sandbox) et le tunnel webhook pour les tests réels (3.A→3.E) ; ensuite phase 4 (client PWA) et validation du contenu des CGU `v1`.
 
 ## Phases
 
@@ -17,7 +17,7 @@
 | 0. Cadrage | Terminée (documentation) | 2026-12-26 | Cahier des charges, architecture et décisions rédigés |
 | 1. Socle | Terminée (CI validée le 2026-12-27) | 2026-12-26 | Docker, Symfony, PostgreSQL, Redis, auth JWT, OTP SMS journal, EasyAdmin, React/Vite, tests, CI |
 | 2. Cartes | Terminée (CI validée le 2026-12-27) | 2026-12-27 | Domaine pur, entités/migrations, API, EasyAdmin paramètres + CGU, fixtures, 62 tests PHPUnit |
-| 3. Paiements | Terminée localement le 2026-12-30 (CI à confirmer) | 2026-12-30 | MTN Collections (provider), webhook vérifié, réconciliation, imputation, grand livre, anomalies, 104 tests PHPUnit |
+| 3. Paiements | Terminée (CI validée le 2026-12-30) | 2026-12-30 | MTN Collections (provider), webhook vérifié, réconciliation, imputation, grand livre, anomalies, 104 tests PHPUnit |
 | 4. Client PWA | À faire | — | React PWA, tableau de bord, grille, notifications |
 | 5. Clôture | À faire | — | Retrait, renouvellement, MTN Disbursements |
 | 6. Admin | À faire | — | EasyAdmin, audit, actions manuelles |
@@ -92,18 +92,18 @@
 
 ## En cours
 
-- Phase 3 livrée localement le 2026-12-30 : commit/push et validation CI en cours.
+- Sous-phase 3.7 — audit de conformité MTN MoMo (lecture seule, 2027-01-01) : documentation officielle du portail `momodeveloper.mtn.com` (getting-started, api-description, testing/sandbox, common-error, callback, best-practices, opérations et schémas OpenAPI de l'API `Collection`) confrontée à `MtnMomoProvider`, `ConfiguredPaymentProvider`, `PaymentService`, `PaymentConfirmationService`, `PaymentWebhookController`, `PaymentReconciliationService` et à la configuration d'environnement. Rapport d'audit remis à l'utilisateur ; **aucune modification de code avant sa validation**.
 
 ## Prochaines actions
 
-1. Confirmer la CI GitHub Actions après commit/push de la phase 3.
-2. Sous-phase 3.7 (branchement réel) : obtenir les credentials MTN MoMo sandbox, valider les endpoints/en-têtes/codes d'erreur MTN contre la documentation officielle, confirmer l'acceptation de XAF en production par MTN Congo, mettre en place le tunnel webhook (`MTN_MOMO_CALLBACK_URL`).
+1. Sous-phase 3.7 : faire valider le rapport d'audit, appliquer les corrections retenues (écarts `X-Target-Environment`, devise sandbox/production, parsing de `reason`, corps de l'appel `/token/`, classification des erreurs 5xx métier, montants flottants) avec leurs tests, puis consigner l'ensemble dans une décision `D-047`.
+2. Sous-phase 3.7 (tests réels) : obtenir les credentials MTN MoMo sandbox (API user/apikey via la provisioning API, subscription key), mettre en place le tunnel webhook (`MTN_MOMO_CALLBACK_URL`), exécuter les étapes 3.A→3.E, confirmer l'acceptation de XAF en production par MTN Congo.
 3. Phase 4 — Client PWA : React PWA, tableau de bord, grille, notifications.
 4. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
 
 ## Blocages et points ouverts
 
-- **MTN MoMo** : credentials réels (sandbox puis production), validation des endpoints/erreurs MTN contre la documentation officielle, confirmation de l'acceptation de XAF par MTN Congo et tunnel webhook à mettre en place (bloque uniquement la sous-phase 3.7 et la production ; le cœur est testé avec `FakePaymentProvider`/`MockHttpClient`).
+- **MTN MoMo** : credentials réels (sandbox puis production) et tunnel webhook toujours manquants (bloquent les tests réels 3.A→3.E et la production ; le cœur est testé avec `FakePaymentProvider`/`MockHttpClient`). L'audit du 2027-01-01 a tranché les points documentaires : sandbox = `X-Target-Environment: sandbox` et devise **EUR uniquement** (d'où l'`INVALID_CURRENCY` observé avec XAF), production = `X-Target-Environment: mtncongo` (valeur pays) et devise du pays (XAF) — à confirmer avec MTN Congo au raccordement. Restent à obtenir de MTN : confirmation XAF sur le compte marchand, IP publique à whitelister éventuellement, plages IP des callbacks et validation des endpoints/erreurs en conditions réelles.
 - **MTN SMS** : credentials réelles à configurer avant la mise en production (`SMS_DRIVER=mtn` obligatoire en production) ; l'envoi réel `MtnSmsSender` devra être testé à ce moment.
 - **CGU** : contenu de la version `v1` à rédiger et valider avant la mise en production ; la fixture `app:seed-dev` suffit en développement et en test (D-041).
 - **Production** : fournisseur VPS, outil de supervision et rétention des sauvegardes à préciser avant la phase 7 (D-033).
@@ -196,9 +196,19 @@
 - API et webhook : `POST /api/cards/{id}/payments`, `GET /api/payments/{id}`, `POST /api/webhooks/mtn` (publique, rate-limitée, dédup, revérification).
 - Scheduler : transport `scheduler_default` ajouté à `messenger.yaml`, `RecurringMessage::every('5 minutes')`, commande `app:payments:reconcile` + `app:payments:check-invariants`.
 - EasyAdmin : écrans en lecture seule « Paiements », « Événements webhook », « Anomalies de paiement ».
-- Tests : **104 tests PHPUnit / 648 assertions** verts (phase 2 non régressée : 62 tests toujours présents), dont 14 unitaires paiement/provider et 22 fonctionnels paiements ; `lint:container`, migrations et `doctrine:schema:validate` OK. Correctifs au passage : namespace `MockResponse` (`Symfony\Component\HttpClient\Response\MockResponse`), `Application` Symfony pour les testeurs de commande, DQL `JOIN i.card c`, invariants limités aux paiements confirmés, répartition d'allocations attendue (143/143/14 sur 4 échéances).
+- Tests : **104 tests PHPUnit / 648 assertions** verts (phase 2 non régressée : 62 tests toujours présents), dont 14 unitaires paiement/provider et 22 fonctionnels paiements ; `lint:container`, migrations et `doctrine:schema:validate` OK. Correctifs au passage : namespace `MockResponse` (`Symfony\Component\HttpClient\Response\MockResponse`), `Application` Symfony pour les testeurs de commande, DQL `JOIN i.card c`, invariants limités aux paiements confirmés, répartition d'allocations attendue (143/143/14 sur 4 échéances), namespace `Symfony\Component\Scheduler\RecurringMessage` (le conteneur `scheduler` redémarrait en boucle) — vérifié en redémarrant le conteneur : le message de réconciliation est consommé avec succès.
 - Documentation : `DECISIONS.md` (D-042 à D-046), `ARCHITECTURE.md` (flux 5.2, tables, routes, §9 provider, §10 sécurité, arborescence, §12 environnement, §13 tests), `README.md` (scheduler, variables MTN), `AGENTS.md` (état, décisions de phase 3, tests), `PROGRESSION.md`.
+- CI GitHub Actions validée le 2026-12-30 (exécution `52699966521` sur `aa9ad1c`) : jobs backend (migrations + PHPUnit 104 tests) et frontend (build + Vitest) verts.
 - Blocages : identiques — credentials MTN sandbox + tunnel webhook + doc officielle MTN/XAF (sous-phase 3.7), CGU `v1`, MTN SMS, VPS/supervision.
+
+### 2027-01-01 — Sous-phase 3.7 : audit de conformité MTN (lecture seule)
+
+- Sources officielles consultées (portail MTN MoMo Developer, sans credentials et sans appel créatif) : pages `getting-started`, `api-description`, `testing` (Sandbox Use Cases), `common-error` (codes d'erreur), `callback`, `best-practices`, plus les opérations et schémas OpenAPI de l'API `Collection` du portail API Management (`RequesttoPay`, `RequesttoPayTransactionStatus`, `CreateAccessToken`, schémas `RequestToPay`, `RequestToPayResult`, `Party`, `ErrorReason`) ; requêtes de contrôle sans effet vers `sandbox.momodeveloper.mtn.com` et `proxy.momoapi.mtn.com`.
+- Conformités confirmées : endpoints (`POST /collection/v1_0/requesttopay`, `GET /collection/v1_0/requesttopay/{ref}`, `POST /collection/token/`), en-têtes (`Authorization`, `X-Reference-Id` UUID v4, `X-Target-Environment`, `Ocp-Apim-Subscription-Key`, `X-Callback-Url` facultatif), corps `amount`/`currency` ISO 4217/`externalId`/`payer{MSISDN}`/messages ≤ 160 caractères, 202 jamais traité comme un encaissement, statuts `PENDING`/`SUCCESSFUL`/`FAILED`, polling systématique (réconciliation), UUID v4 persisté avant soumission, cache de jeton sous la durée de validité, retry unique après 401, credentials en variables d'environnement uniquement, MSISDN au format E.164 sans `+`.
+- Écarts identifiés : `X-Target-Environment` en production = valeur pays `mtncongo` (nos documents disaient `sandbox`/`production`) ; devise du Sandbox = **EUR uniquement** (XAF y est refusé par conception, ce qui explique l'`INVALID_CURRENCY` observé) — la production exige la devise du pays (XAF) ; `reason` MTN est un objet `{code,message}` alors qu'il est casté en chaîne ; appel `/token/` avec un corps alors que l'API n'en accepte pas ; erreurs 5xx métier (`INVALID_CURRENCY`, `NOT_ALLOWED_TARGET_ENVIRONMENT`, `INVALID_CALLBACK_URL_HOST`) traitées comme ambiguës ; montants flottants éventuels rejetés à tort ; messages d'erreur « XAF » codés en dur.
+- Aucune modification de code, aucune règle métier changée, `FakePaymentProvider` conservé ; rapport d'audit remis en attente de validation explicite.
+- Décisions ajoutées ou modifiées : aucune (une décision `D-047` sera rédigée après validation des corrections).
+- Blocages : credentials MTN sandbox et tunnel webhook toujours requis pour les étapes 3.A→3.E.
 
 ## Modèle de mise à jour
 
