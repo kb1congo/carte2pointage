@@ -7,8 +7,8 @@
 
 - **Dernière mise à jour** : 2027-01-01
 - **Phase courante** : Phase 3 terminée ; sous-phase 3.7 (branchement réel MTN) — tests sandbox réels 3.A→3.E validés le 2027-01-01 (D-048)
-- **Statut** : phases 1 et 2 terminées et validées par la CI GitHub Actions le 2026-12-27 ; phase 3 terminée et validée par la CI GitHub Actions le 2026-12-30 (exécution `52699966521` sur `aa9ad1c`) ; sous-phase 3.7 : audit de conformité MTN du 2027-01-01 (D-047) et corrections C1→C5 + C7 validées par la CI (`53098659124` sur `2887c9e`), puis **tests sandbox réels 3.A→3.E validés le 2027-01-01** (D-048 : rejet WAF du `#` corrigé, flux paiement → réconciliation → imputation → grand livre → invariants confirmé en sandbox) — **117 tests PHPUnit / 673 assertions**, `lint:container` et `doctrine:schema:validate` OK, frontend inchangé (1 test Vitest, build OK), CI GitHub Actions à valider après poussée.
-- **Prochaine action** : pousser la correction sandbox (D-048) et valider la CI ; préparer la checklist production MTN (XAF MTN Congo, callback HTTPS public, plages IP callbacks) puis phase 4 (client PWA) et validation du contenu des CGU `v1`.
+- **Statut** : phases 1 et 2 terminées et validées par la CI GitHub Actions le 2026-12-27 ; phase 3 terminée et validée par la CI GitHub Actions le 2026-12-30 (exécution `52699966521` sur `aa9ad1c`) ; sous-phase 3.7 : audit de conformité MTN du 2027-01-01 (D-047) et corrections C1→C5 + C7 validées par la CI (`53098659124` sur `2887c9e`), puis **tests sandbox réels 3.A→3.E validés le 2027-01-01** (D-048 : rejet WAF du `#` corrigé, flux paiement → réconciliation → imputation → grand livre → invariants confirmé en sandbox) — **117 tests PHPUnit / 673 assertions**, `lint:container` et `doctrine:schema:validate` OK, frontend inchangé (1 test Vitest, build OK), **CI GitHub Actions validée le 2027-01-01** (exécution `53135585928` sur `9aa488b`).
+- **Prochaine action** : préparer la checklist production MTN (XAF MTN Congo, callback HTTPS public, plages IP callbacks) puis phase 4 (client PWA) et validation du contenu des CGU `v1`.
 
 ## Phases
 
@@ -92,14 +92,13 @@
 
 ## En cours
 
-- Sous-phase 3.7 — **tests sandbox MTN réels 3.A→3.E validés le 2027-01-01** (D-048) : jeton, `requesttopay` 202, statut `SUCCESSFUL`, flux applicatif complet (initiation idempotente, réconciliation, confirmation, imputation, grand livre équilibré, invariants OK) ; découverte et correction du rejet WAF du caractère `#` dans `payerMessage`/`payeeNote` (message désormais `Versement carte {id}`), anomalie `provider_not_found` sans crédit vérifiée sur la demande rejetée. **117 tests PHPUnit / 673 assertions** ; en attente de poussée et validation CI.
+- Sous-phase 3.7 — **tests sandbox MTN réels 3.A→3.E validés le 2027-01-01** (D-048) : jeton, `requesttopay` 202, statut `SUCCESSFUL`, flux applicatif complet (initiation idempotente, réconciliation, confirmation, imputation, grand livre équilibré, invariants OK) ; découverte et correction du rejet WAF du caractère `#` dans `payerMessage`/`payeeNote` (message désormais `Versement carte {id}`), anomalie `provider_not_found` sans crédit vérifiée sur la demande rejetée. **117 tests PHPUnit / 673 assertions**, CI GitHub Actions validée le 2027-01-01 (exécution `53135585928` sur `9aa488b`).
 
 ## Prochaines actions
 
-1. Pousser la correction sandbox (D-048) sur `main` et vérifier la CI GitHub Actions (backend + frontend).
-2. Préparer la production MTN sans l'activer : confirmation de l'acceptation de XAF par MTN Congo, callback HTTPS public (hôte déclaré auprès de MTN), liste blanche IP et plages IP des callbacks, tunnel de test webhook si nécessaire.
-3. Phase 4 — Client PWA : React PWA, tableau de bord, grille, notifications (y compris l'exigence E.164 du téléphone, reportée depuis l'audit).
-4. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
+1. Préparer la production MTN sans l'activer : confirmation de l'acceptation de XAF par MTN Congo, callback HTTPS public (hôte déclaré auprès de MTN), liste blanche IP et plages IP des callbacks, tunnel de test webhook si nécessaire.
+2. Phase 4 — Client PWA : React PWA, tableau de bord, grille, notifications (y compris l'exigence E.164 du téléphone, reportée depuis l'audit).
+3. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
 
 ## Blocages et points ouverts
 
@@ -228,8 +227,9 @@
 - **3.B** : `POST /api/cards/1/payments` (143 EUR, `Idempotency-Key`) → 201 `pending`/`submitted` ; rejeu même clé → même paiement ; autre montant même clé → 409 `IDEMPOTENCY_KEY_CONFLICT`.
 - **3.C→3.D** : statut MTN `SUCCESSFUL` (transaction `1271113545`) ; réconciliation manuelle après 60 s → 1 confirmé ; `GET /api/payments/2` → `confirmed`, allocation 143 sur l'échéance 1 (`paid`), carte `total_paid_amount` 143 / `remaining_to_save_amount` 858, `last_confirmed_payment_at` renseigné.
 - **3.E** : grand livre équilibré (débit 143 `mtn:collections` / crédit 143 `card:1:savings`, EUR), `app:payments:check-invariants` OK, seconde réconciliation → 0 traité (idempotence). Webhook réel non testé (pas de callback HTTPS local ; couvert par les tests et la réconciliation).
-- Tests : ajout de 2 assertions dans `PaymentTest` → **117 tests PHPUnit / 673 assertions** (suite complète à confirmer après poussée CI), tests ciblés verts.
+- Tests : ajout de 2 assertions dans `PaymentTest` → **117 tests PHPUnit / 673 assertions** verts (suite complète locale puis CI), `lint:container` et `doctrine:schema:validate` OK.
 - Décisions ajoutées : **D-048** (tests sandbox réels + message sans `#`) ; aucune décision supprimée.
+- CI GitHub Actions validée le 2027-01-01 (exécution `53135585928` sur `9aa488b`) : jobs backend (migrations + PHPUnit 117 tests / 673 assertions) et frontend (build + Vitest) verts.
 - Blocages restants : production MTN (XAF MTN Congo, callback HTTPS public, plages IP callbacks, credentials prod) ; tunnel webhook réel optionnel ; CGU `v1`.
 
 ## Modèle de mise à jour
