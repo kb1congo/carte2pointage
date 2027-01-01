@@ -68,10 +68,7 @@ final class MtnMomoProvider implements PaymentProviderInterface
         }
 
         if ($statusCode >= 400 && $statusCode < 500) {
-            return CollectionRequestResult::rejected(
-                $body,
-                (string) ($body['message'] ?? $body['reason'] ?? sprintf('Refus du fournisseur (HTTP %d).', $statusCode)),
-            );
+            return CollectionRequestResult::rejected($body, $this->rejectionMessage($body, $statusCode));
         }
 
         throw new PaymentProviderException(
@@ -155,13 +152,13 @@ final class MtnMomoProvider implements PaymentProviderInterface
             return $token;
         }
 
+        // L'API token n'accepte aucun corps (doc MTN : « Body in an API that
+        // is not supported e.g. /Token API ») : Basic auth + subscription key.
         $response = $this->httpClient->request('POST', rtrim($this->apiUrl, '/').'/collection/token/', [
             'auth_basic' => [$this->apiUser, $this->apiKey],
             'headers' => [
                 'Ocp-Apim-Subscription-Key' => $this->subscriptionKey,
-                'Content-Type' => 'application/json',
             ],
-            'json' => [],
             'timeout' => 20,
         ]);
 
@@ -198,6 +195,47 @@ final class MtnMomoProvider implements PaymentProviderInterface
                 'La configuration MTN MoMo est incomplète (MTN_MOMO_BASE_URL, MTN_MOMO_SUBSCRIPTION_KEY, MTN_MOMO_API_USER, MTN_MOMO_API_KEY, MTN_MOMO_TARGET_ENVIRONMENT).',
             );
         }
+    }
+
+    /**
+     * Message de refus lisible : la doc MTN renvoie `ErrorReason`
+     * {code, message} (ex. INVALID_CURRENCY), parfois un simple message.
+     *
+     * @param array<string, mixed> $body
+     */
+    private function rejectionMessage(array $body, int $statusCode): string
+    {
+        $code = isset($body['code']) && is_scalar($body['code']) ? trim((string) $body['code']) : null;
+        $message = isset($body['message']) && is_scalar($body['message']) ? trim((string) $body['message']) : null;
+
+        if (null === $message || '' === $message) {
+            $reason = $body['reason'] ?? null;
+            if (is_array($reason)) {
+                if (isset($reason['code']) && is_scalar($reason['code']) && '' === $code) {
+                    $code = trim((string) $reason['code']);
+                }
+                if (isset($reason['message']) && is_scalar($reason['message'])) {
+                    $message = trim((string) $reason['message']);
+                }
+            } elseif (is_scalar($reason)) {
+                $message = trim((string) $reason);
+            }
+        }
+
+        $message = null !== $message && '' !== $message ? $message : null;
+        $code = null !== $code && '' !== $code ? $code : null;
+
+        if (null !== $code && null !== $message) {
+            return $code.': '.$message;
+        }
+        if (null !== $message) {
+            return $message;
+        }
+        if (null !== $code) {
+            return $code;
+        }
+
+        return sprintf('Refus du fournisseur (HTTP %d).', $statusCode);
     }
 
     /**

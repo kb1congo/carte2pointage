@@ -24,6 +24,8 @@ final class ConfiguredPaymentProvider implements PaymentProviderInterface
         private readonly string $driver,
         private readonly string $appEnv,
         private readonly string $mtnEnvironment,
+        private readonly string $mtnTargetEnvironment,
+        private readonly string $mtnCurrency,
     ) {
         $driver = strtolower(trim($driver));
         if (!in_array($driver, [self::DRIVER_FAKE, self::DRIVER_MTN], true)) {
@@ -39,6 +41,20 @@ final class ConfiguredPaymentProvider implements PaymentProviderInterface
             }
             if ('production' !== strtolower(trim($mtnEnvironment))) {
                 throw new \InvalidArgumentException('En production, MTN_MOMO_ENV doit être configuré sur "production".');
+            }
+            // Doc MTN : X-Target-Environment = valeur pays en production
+            // (mtncongo pour le Congo), "sandbox" uniquement en test (D-047).
+            $targetEnvironment = strtolower(trim($mtnTargetEnvironment));
+            if ('' === $targetEnvironment || 'sandbox' === $targetEnvironment) {
+                throw new \InvalidArgumentException(
+                    'En production, MTN_MOMO_TARGET_ENVIRONMENT doit désigner l’environnement pays MTN (ex. mtncongo) ; la valeur "sandbox" est interdite.',
+                );
+            }
+            // Règle métier : montants en francs CFA, jamais d'autre devise (D-047).
+            if ('XAF' !== strtoupper(trim($mtnCurrency))) {
+                throw new \InvalidArgumentException(
+                    'En production, MTN_MOMO_CURRENCY doit valoir XAF (montants en francs CFA).',
+                );
             }
         }
     }

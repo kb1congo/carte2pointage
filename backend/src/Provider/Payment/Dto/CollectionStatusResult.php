@@ -25,6 +25,7 @@ final readonly class CollectionStatusResult
         public ?string $externalId,
         public ?string $reason,
         public array $rawPayload,
+        public ?string $reasonCode = null,
     ) {
     }
 
@@ -36,6 +37,7 @@ final readonly class CollectionStatusResult
         $referenceId = (string) ($rawPayload['referenceId'] ?? $rawPayload['externalId'] ?? '');
         $rawStatus = (string) ($rawPayload['status'] ?? '');
         $txnId = $rawPayload['financialTransactionId'] ?? null;
+        [$reason, $reasonCode] = self::parseReason($rawPayload['reason'] ?? null);
 
         return new self(
             referenceId: $referenceId,
@@ -45,9 +47,30 @@ final readonly class CollectionStatusResult
             amount: self::parseAmount($rawPayload['amount'] ?? null),
             currency: isset($rawPayload['currency']) ? strtoupper((string) $rawPayload['currency']) : null,
             externalId: isset($rawPayload['externalId']) ? (string) $rawPayload['externalId'] : null,
-            reason: isset($rawPayload['reason']) ? (string) $rawPayload['reason'] : null,
+            reason: $reason,
             rawPayload: $rawPayload,
+            reasonCode: $reasonCode,
         );
+    }
+
+    /**
+     * Raison lisible d'un échec : la doc MTN renvoie `reason` sous forme
+     * d'objet `{code, message}` (schéma ErrorReason) ; le code officiel est
+     * conservé à part pour l'audit et le diagnostic.
+     */
+    public function failureReason(string $fallback): string
+    {
+        if (null !== $this->reasonCode && null !== $this->reason && '' !== $this->reason) {
+            return $this->reasonCode.': '.$this->reason;
+        }
+        if (null !== $this->reasonCode) {
+            return $this->reasonCode;
+        }
+        if (null !== $this->reason && '' !== $this->reason) {
+            return $this->reason;
+        }
+
+        return $fallback;
     }
 
     public static function notFound(string $referenceId): self
@@ -81,13 +104,25 @@ final readonly class CollectionStatusResult
     }
 
     /**
-     * Conversion d'un montant fourni sans jamais passer par un flottant :
-     * "1000" ou "1000.00" → 1000 ; tout autre format → null (incohérence).
+     * Conversion d'un montant fourni sans jamais stocker de flottant :
+     * "1000", "1000.00", 1000 et 1000.0 → 1000 ; tout autre format
+     * (décimal réel, négatif) → null (incohérence, sans crédit).
      */
     private static function parseAmount(mixed $value): ?int
     {
         if (is_int($value)) {
             return $value;
+        }
+        if (is_float($value)) {
+            // Exemple MTN "amount":100 décodé en float : admis seulement
+            // si la valeur est strictement entière et tenable en int.
+            if (is_finite($value) && floor($value) === $value
+                && $value <= (float) PHP_INT_MAX && $value >= (float) PHP_INT_MIN
+            ) {
+                return (int) $value;
+            }
+
+            return null;
         }
         if (!is_string($value)) {
             return null;
@@ -99,5 +134,31 @@ final readonly class CollectionStatusResult
         }
 
         return null;
+    }
+
+    /**
+     * `reason` officiel : objet ErrorReason {code, message}, parfois chaîne.
+     *
+     * @return array{0: ?string, 1: ?string} [message, code]
+     */
+    private static function parseReason(mixed $value): array
+    {
+        if (is_array($value)) {
+            $code = isset($value['code']) && is_scalar($value['code']) ? trim((string) $value['code']) : null;
+            $message = isset($value['message']) && is_scalar($value['message']) ? trim((string) $value['message']) : null;
+
+            return [
+                null !== $message && '' !== $message ? $message : null,
+                null !== $code && '' !== $code ? $code : null,
+            ];
+        }
+
+        if (is_scalar($value)) {
+            $message = trim((string) $value);
+
+            return ['' !== $message ? $message : null, null];
+        }
+
+        return [null, null];
     }
 }

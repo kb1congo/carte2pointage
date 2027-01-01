@@ -220,7 +220,7 @@ final class PaymentService
         if ($amount < $minimum) {
             throw new ApiException(
                 422,
-                sprintf('Le montant du paiement est inférieur au minimum de %d XAF.', $minimum),
+                sprintf('Le montant du paiement est inférieur au minimum de %d %s.', $minimum, $this->currency),
                 ['minimum_payment_amount' => $minimum],
                 'PAYMENT_BELOW_MINIMUM',
             );
@@ -261,7 +261,7 @@ final class PaymentService
         if ($amount < $minimum) {
             throw new ApiException(
                 422,
-                sprintf('Le montant du paiement est inférieur au minimum de %d XAF.', $minimum),
+                sprintf('Le montant du paiement est inférieur au minimum de %d %s.', $minimum, $this->currency),
                 ['minimum_payment_amount' => $minimum],
                 'PAYMENT_BELOW_MINIMUM',
             );

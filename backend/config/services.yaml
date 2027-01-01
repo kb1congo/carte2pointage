@@ -23,6 +23,8 @@ services:
             $driver: '%env(PAYMENT_DRIVER)%'
             $appEnv: '%kernel.environment%'
             $mtnEnvironment: '%env(MTN_MOMO_ENV)%'
+            $mtnTargetEnvironment: '%env(MTN_MOMO_TARGET_ENVIRONMENT)%'
+            $mtnCurrency: '%env(MTN_MOMO_CURRENCY)%'
 
     App\Provider\Payment\MtnMomoProvider:
         arguments:

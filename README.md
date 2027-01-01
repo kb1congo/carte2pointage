@@ -4,7 +4,7 @@ Application web mobile-first d'épargne numérique reposant sur des contrats app
 
 Projet porté par une société déclarée en République du Congo. Le MVP démarre avec **MTN MoMo** ; Airtel Money est prévu ensuite.
 
-> **Statut du projet** : phase 1 (socle) terminée et validée par la CI GitHub Actions le 2026-12-27 sur le dépôt dédié `kb1congo/carte2pointage`. La phase 2 (cartes) est terminée et validée par la CI GitHub Actions le 2026-12-27 : domaine pur des échéances/devis/frais/imputation/renouvellement, entités et migrations (`card_settings`, `terms_versions`, `cards`, `installments`, `card_renewals`), API des cartes et des CGU, écrans EasyAdmin « Paramètres des cartes » et « CGU », commande de fixtures de développement. La phase 3 (paiements MTN MoMo) est terminée et validée par la CI GitHub Actions le 2026-12-30 : provider MTN (`PAYMENT_DRIVER`), initiation idempotente, webhook vérifié et dédupliqué, réconciliation programmée, imputation D-038, grand livre immuable, quarantaine des anomalies, écrans EasyAdmin en lecture seule — **104 tests PHPUnit / 648 assertions**. Prochaine étape : phase 4 (client PWA) ; le branchement réel MTN reste ouvert (credentials sandbox + tunnel webhook).
+> **Statut du projet** : phase 1 (socle) terminée et validée par la CI GitHub Actions le 2026-12-27 sur le dépôt dédié `kb1congo/carte2pointage`. La phase 2 (cartes) est terminée et validée par la CI GitHub Actions le 2026-12-27 : domaine pur des échéances/devis/frais/imputation/renouvellement, entités et migrations (`card_settings`, `terms_versions`, `cards`, `installments`, `card_renewals`), API des cartes et des CGU, écrans EasyAdmin « Paramètres des cartes » et « CGU », commande de fixtures de développement. La phase 3 (paiements MTN MoMo) est terminée et validée par la CI GitHub Actions le 2026-12-30 : provider MTN (`PAYMENT_DRIVER`), initiation idempotente, webhook vérifié et dédupliqué, réconciliation programmée, imputation D-038, grand livre immuable, quarantaine des anomalies, écrans EasyAdmin en lecture seule — **104 tests PHPUnit / 648 assertions** (117 tests / 671 assertions après l'audit de conformité MTN, D-047). Prochaine étape : sous-phase 3.7 (branchement réel MTN) — audit de conformité réalisé le 2027-01-01 contre la documentation officielle (D-047), corrections appliquées ; restent les credentials sandbox et le tunnel webhook, puis phase 4 (client PWA).
 
 ## Objectifs
 
@@ -132,7 +132,7 @@ La première commande démarre les services applicatifs sans `worker`/`scheduler
 
 Le conteneur `scheduler` consomme les messages planifiés (réconciliation des paiements en attente toutes les 5 minutes, D-046) ; les commandes `app:payments:reconcile` et `app:payments:check-invariants` permettent un diagnostic manuel (D-045, D-046).
 
-En développement et en test, `PAYMENT_DRIVER=fake` simule MTN MoMo sans aucun paiement réel. En production, `PAYMENT_DRIVER=mtn` et `MTN_MOMO_ENV=production` sont obligatoires ; les credentials (`MTN_MOMO_BASE_URL`, `MTN_MOMO_SUBSCRIPTION_KEY`, `MTN_MOMO_API_USER`, `MTN_MOMO_API_KEY`, `MTN_MOMO_CALLBACK_URL`, `MTN_MOMO_TARGET_ENVIRONMENT`) se renseignent en variables d'environnement uniquement, jamais dans Git ni dans la CI (D-042). Avant la mise en production, les URLs, en-têtes, format MSISDN et codes d'erreur MTN sont confrontés à la documentation officielle, et l'acceptation de XAF par MTN Congo est confirmée ; le callback MTN doit pointer sur `https://votre-domaine/api/webhooks/mtn`, éventuellement via un tunnel en local.
+En développement et en test, `PAYMENT_DRIVER=fake` simule MTN MoMo sans aucun paiement réel. En production, `PAYMENT_DRIVER=mtn`, `MTN_MOMO_ENV=production`, `MTN_MOMO_TARGET_ENVIRONMENT=mtncongo` (valeur pays imposée par la doc MTN, `sandbox` interdit) et `MTN_MOMO_CURRENCY=XAF` sont obligatoires — ces quatre garde-fous sont vérifiés au démarrage du service (D-042, D-047). Les credentials (`MTN_MOMO_BASE_URL`, `MTN_MOMO_SUBSCRIPTION_KEY`, `MTN_MOMO_API_USER`, `MTN_MOMO_API_KEY`, `MTN_MOMO_CALLBACK_URL`) se renseignent en variables d'environnement uniquement (`.env` à la racine, ignoré par Git), jamais dans Git ni dans la CI (D-042). URLs officielles : `https://sandbox.momodeveloper.mtn.com` en sandbox, `https://proxy.momoapi.mtn.com` en production. La sandbox n'accepte que la devise **EUR** (`MTN_MOMO_CURRENCY=EUR` en test local uniquement ; XAF y serait refusé en `INVALID_CURRENCY`), la production exige la devise du pays (D-047). Avant la mise en production, les endpoints, en-têtes, statuts et codes d'erreur MTN ont été confrontés à la documentation officielle le 2027-01-01 (D-047) ; l'acceptation de XAF par MTN Congo reste à confirmer ; le callback MTN doit pointer sur `https://votre-domaine/api/webhooks/mtn` (HTTPS, port 443, hôte déclaré auprès de MTN), éventuellement via un tunnel en local.
 
 Création du premier administrateur (commande interactive) :
 
@@ -161,12 +161,12 @@ Comptes de test en développement : aucun compte par défaut. Créer un client v
 - `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `DATABASE_URL` (garder le mot de passe cohérent avec `DATABASE_URL`)
 - `MESSENGER_TRANSPORT_DSN`, `REDIS_URL`
 - `SMS_DRIVER=log|mtn`, `MTN_SMS_API_URL`, `MTN_SMS_API_KEY`, `MTN_SMS_SENDER_ID`
-- `PAYMENT_DRIVER=fake|mtn` (simulation en dev/test, MTN en production), `MTN_MOMO_ENV=sandbox|production`, `MTN_MOMO_BASE_URL`, `MTN_MOMO_SUBSCRIPTION_KEY`, `MTN_MOMO_API_USER`, `MTN_MOMO_API_KEY`, `MTN_MOMO_CALLBACK_URL`, `MTN_MOMO_TARGET_ENVIRONMENT`, `MTN_MOMO_CURRENCY=XAF`, `PAYMENT_INTENT_TTL_SECONDS` (900), `PAYMENT_RECONCILE_AFTER_SECONDS` (60)
+- `PAYMENT_DRIVER=fake|mtn` (simulation en dev/test, MTN en production), `MTN_MOMO_ENV=sandbox|production`, `MTN_MOMO_BASE_URL` (sandbox : `https://sandbox.momodeveloper.mtn.com`, production : `https://proxy.momoapi.mtn.com`), `MTN_MOMO_SUBSCRIPTION_KEY`, `MTN_MOMO_API_USER`, `MTN_MOMO_API_KEY`, `MTN_MOMO_CALLBACK_URL` (HTTPS, hôte déclaré auprès de MTN ; vide en local), `MTN_MOMO_TARGET_ENVIRONMENT=sandbox|mtncongo`, `MTN_MOMO_CURRENCY=XAF` (EUR sandbox uniquement), `PAYMENT_INTENT_TTL_SECONDS` (900), `PAYMENT_RECONCILE_AFTER_SECONDS` (60)
 - `DEFAULT_URI` (défini dans `backend/.env` et `backend/.env.test` pour la génération d'URL Symfony)
 
 En développement, `SMS_DRIVER=log` journalise les SMS (dont le code OTP) sans appel externe. En production, `SMS_DRIVER=mtn` est obligatoire ; l'envoi réel via `MtnSmsSender` sera validé avec les credentials MTN SMS avant la mise en production.
 
-`PAYMENT_DRIVER=fake` (développement et tests) simule MTN MoMo sans aucun paiement réel : les demandes sont acceptées et les statuts pilotés. En production, `PAYMENT_DRIVER=mtn` et `MTN_MOMO_ENV=production` sont obligatoires ; les credentials MTN ne sont renseignés qu'en variables d'environnement, jamais dans Git ni dans la CI (D-042).
+`PAYMENT_DRIVER=fake` (développement et tests) simule MTN MoMo sans aucun paiement réel : les demandes sont acceptées et les statuts pilotés. En production, `PAYMENT_DRIVER=mtn`, `MTN_MOMO_ENV=production`, `MTN_MOMO_TARGET_ENVIRONMENT=mtncongo` et `MTN_MOMO_CURRENCY=XAF` sont obligatoires (contrôlés par `ConfiguredPaymentProvider`, D-047) ; les credentials MTN ne sont renseignés qu'en variables d'environnement, jamais dans Git ni dans la CI (D-042).
 
 ### Tests backend
 
@@ -182,7 +182,7 @@ Lancer PHPUnit dans le conteneur :
 docker compose exec php ./vendor/bin/phpunit
 ```
 
-`backend/tests/bootstrap.php` force `APP_ENV=test` et dérive automatiquement la base `carte_pointage_test` depuis la `DATABASE_URL` du conteneur (ajout du suffixe `_test`). Les tests réinitialisent le schéma PostgreSQL complet puis recréent les tables à partir du mapping Doctrine ; la suite complète compte 104 tests et 648 assertions (domaine pur, API cartes/CGU, administration, paiements MTN : provider, initiation, webhook, réconciliation, grand livre), validée par la CI GitHub Actions.
+`backend/tests/bootstrap.php` force `APP_ENV=test` et dérive automatiquement la base `carte_pointage_test` depuis la `DATABASE_URL` du conteneur (ajout du suffixe `_test`). Les tests réinitialisent le schéma PostgreSQL complet puis recréent les tables à partir du mapping Doctrine ; la suite complète compte 117 tests et 671 assertions (domaine pur, API cartes/CGU, administration, paiements MTN : provider, initiation, webhook, réconciliation, grand livre, garde-fous de production), validée par la CI GitHub Actions.
 
 ### Frontend
 
@@ -207,4 +207,4 @@ Le serveur Vite proxifie `/api` et `/admin` vers `http://localhost:8080` (`VITE_
 
 ### Webhooks MTN en local
 
-La sandbox MTN doit pouvoir joindre l'application locale. Un tunnel (`cloudflared` ou `ngrok`) exposera l'endpoint `POST /api/webhooks/mtn` du backend ; son URL publique est renseignée dans `MTN_MOMO_CALLBACK_URL`. La procédure exacte sera finalisée avec le branchement réel MTN (credentials sandbox), sous-phase 3.7.
+La sandbox MTN doit pouvoir joindre l'application locale. `MTN_MOMO_CALLBACK_URL` reste **vide en local** : `X-Callback-Url` est facultatif selon la doc MTN, et la réconciliation des paiements (toutes les 5 minutes) garantit la confirmation même sans callback. En staging/production, un tunnel ou le domaine réel expose `POST /api/webhooks/mtn` en **HTTPS (port 443)**, avec un hôte identique à celui déclaré auprès de MTN lors de la création de l'API user (sinon `INVALID_CALLBACK_URL_HOST`, D-047). La procédure exacte sera finalisée avec le branchement réel MTN (credentials sandbox), sous-phase 3.7.

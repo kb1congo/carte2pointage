@@ -219,7 +219,7 @@ final class PaymentConfirmationService
                 return ConfirmationResult::pending($payment);
 
             case ProviderStatus::FAILED:
-                return $this->fail($payment, $intent, $status->reason ?? 'Paiement refusé par le fournisseur.');
+                return $this->fail($payment, $intent, $status->failureReason('Paiement refusé par le fournisseur.'));
 
             case ProviderStatus::NOT_FOUND:
                 return $this->recordAnomaly(

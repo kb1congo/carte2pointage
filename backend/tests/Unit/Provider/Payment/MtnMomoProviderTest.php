@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Tests\Unit\Provider\Payment;
 
 use App\Provider\Payment\Dto\CollectionRequest;
+use App\Provider\Payment\Dto\CollectionStatusResult;
 use App\Provider\Payment\MtnMomoProvider;
 use App\Provider\Payment\PaymentProviderException;
 use App\Provider\Payment\ProviderStatus;
@@ -146,6 +147,85 @@ final class MtnMomoProviderTest extends TestCase
 
         self::assertSame(ProviderStatus::NOT_FOUND, $status->status);
         self::assertSame('ref-404', $status->referenceId);
+    }
+
+    public function testTokenRequestCarriesNoBodyNorContentType(): void
+    {
+        $tokenOptions = null;
+        $client = new MockHttpClient(function (string $method, string $url, array $options) use (&$tokenOptions): MockResponse {
+            if (str_contains($url, '/collection/token/')) {
+                $tokenOptions = $options;
+
+                return new MockResponse('{"access_token":"token-1","expires_in":3600}', ['http_code' => 200]);
+            }
+
+            return new MockResponse('', ['http_code' => 202]);
+        });
+
+        $this->provider($client)->requestCollection($this->request('ref-1', 300));
+
+        self::assertIsArray($tokenOptions);
+        // Doc MTN : aucune représentation de corps sur /token/ (cause de 400).
+        self::assertArrayNotHasKey('json', $tokenOptions);
+        self::assertEmpty($tokenOptions['body'] ?? null);
+
+        $headerNames = array_map(
+            static fn (string $header): string => strtolower(trim(explode(':', $header, 2)[0])),
+            $tokenOptions['headers'] ?? [],
+        );
+        self::assertNotContains('content-type', $headerNames);
+        self::assertNotEmpty($headerNames);
+    }
+
+    public function testFailedStatusReasonObjectKeepsCodeAndMessage(): void
+    {
+        $client = new MockHttpClient([
+            new MockResponse('{"access_token":"token-1","expires_in":3600}', ['http_code' => 200]),
+            new MockResponse(
+                '{"referenceId":"ref-1","status":"FAILED","reason":{"code":"PAYER_NOT_FOUND","message":"Payee does not exist"}}',
+                ['http_code' => 200],
+            ),
+        ]);
+
+        $provider = $this->provider($client);
+        $status = $provider->getCollectionStatus('ref-1');
+
+        self::assertSame(ProviderStatus::FAILED, $status->status);
+        self::assertSame('Payee does not exist', $status->reason);
+        self::assertSame('PAYER_NOT_FOUND', $status->reasonCode);
+        self::assertSame('PAYER_NOT_FOUND: Payee does not exist', $status->failureReason('refus'));
+        self::assertSame('refus', CollectionStatusResult::pending('ref-1')->failureReason('refus'));
+    }
+
+    public function testDecimalJsonAmountIsAcceptedOnlyWhenIntegral(): void
+    {
+        $client = new MockHttpClient([
+            new MockResponse('{"access_token":"token-1","expires_in":3600}', ['http_code' => 200]),
+            new MockResponse('{"referenceId":"ref-1","status":"SUCCESSFUL","amount":300.0,"currency":"XAF"}', ['http_code' => 200]),
+            new MockResponse('{"referenceId":"ref-2","status":"SUCCESSFUL","amount":300.5,"currency":"XAF"}', ['http_code' => 200]),
+        ]);
+
+        $provider = $this->provider($client);
+
+        self::assertSame(300, $provider->getCollectionStatus('ref-1')->amount);
+        self::assertNull($provider->getCollectionStatus('ref-2')->amount);
+    }
+
+    public function testRejectionMessageIncludesTheOfficialErrorCode(): void
+    {
+        $client = new MockHttpClient([
+            new MockResponse('{"access_token":"token-1","expires_in":3600}', ['http_code' => 200]),
+            new MockResponse(
+                '{"code":"INVALID_PARAMETER","message":"Invalid currency"}',
+                ['http_code' => 400],
+            ),
+        ]);
+
+        $provider = $this->provider($client);
+        $result = $provider->requestCollection($this->request('ref-1', 300));
+
+        self::assertFalse($result->accepted);
+        self::assertSame('INVALID_PARAMETER: Invalid currency', $result->error);
     }
 
     public function testIncompleteConfigurationIsRefused(): void

@@ -466,6 +466,7 @@
   - **Driver simulé** : `FakePaymentProvider` pour le développement et les tests, sans aucun paiement réel ; il permet de piloter `successful`, `failed`, `timeout`, `pending`, les refus et les pannes réseau. En production, le driver `fake` est interdit.
   - **Authentification et erreurs** : OAuth2 (`client_credentials`) avec jeton mis en cache et une nouvelle tentative après HTTP 401 ; refus 4xx = refus définitif de la demande ; 5xx/timeout = erreur technique **ambiguë** qui ne conclut jamais à un échec (le paiement reste `pending` et sera réconcilié).
   - **Credentials** : uniquement en variables d'environnement, jamais dans Git ni dans la CI ; le contenu réel des URLs, en-têtes, format MSISDN et codes d'erreur MTN reste à confronter à la documentation officielle avant la mise en production (sous-phase de validation sandbox).
+  - **Suites** : confrontation à la documentation officielle réalisée le 2027-01-01 (D-047).
 - **Conséquences** : Le cœur du flux (initiation, webhook, réconciliation, imputation, grand livre) est développé et testé sans credentials ; seul le branchement réel MTN (sandbox puis production) reste ouvert. XAF n'est pas confirmé accepté en production par MTN Congo : la validation reste une condition de mise en production.
 
 ## D-043 — Webhook : journalisation, déduplication et revérification systématique
@@ -522,6 +523,25 @@
   - **Décisions** : `SUCCESSFUL` → confirmation ; `FAILED` → échec ; `PENDING`/`timeout` → `pending` tant que l'intention n'est pas expirée, `expired` ensuite ; erreur technique → statistique `errors`, `last_error` renseigné et nouvel essai à la prochaine exécution (jamais de conclusion hâtive).
   - **Retour** : la commande affiche les compteurs (`traité`, `confirmé`, `déjà confirmé`, `en attente`, `échoué`, `expiré`, `anomalie`, `erreur`) et reste en succès tant que l'exécution est techniquement valide.
 - **Conséquences** : Un paiement sans webhook converge vers la bonne issue en quelques minutes, et l'exécution répétée reste sans effet (idempotence prouvée par les tests).
+
+---
+
+## D-047 — Audit de conformité MTN MoMo : valeurs officielles et correctifs (sous-phase 3.7)
+
+- **Date** : 2027-01-01
+- **Statut** : Acceptée
+- **Contexte** : La sous-phase 3.7 doit brancher l'intégration réelle MTN (sandbox d'abord). Conformément à la méthode validée, le code de la phase 3 a été confronté à la documentation officielle du portail MTN MoMo Developer (`getting-started`, `api-description`, `testing`/sandbox, `common-error`, `callback`, `best-practices`, opérations et schémas OpenAPI de l'API `Collection`) **avant toute modification** ; D-042 réservait cette confrontation à la validation sandbox.
+- **Décision** :
+  - **Conformités confirmées** : endpoints (`POST /collection/v1_0/requesttopay`, `GET /collection/v1_0/requesttopay/{referenceId}`, `POST /collection/token/`), en-têtes (`Authorization` Bearer, `X-Reference-Id` UUID v4, `X-Target-Environment`, `Ocp-Apim-Subscription-Key`, `X-Callback-Url` facultatif), corps (`amount` chaîne, `currency` ISO 4217, `externalId`, `payer{MSISDN, partyId}` au format E.164 sans `+`, messages ≤ 160 caractères), HTTP 202 jamais traité comme un encaissement, statuts `PENDING`/`SUCCESSFUL`/`FAILED`, polling systématique, UUID v4 persisté avant soumission, cache de jeton inférieur à sa durée de validité, retry unique après 401, credentials en variables d'environnement uniquement.
+  - **Cible d'environnement** : `X-Target-Environment` vaut `sandbox` en test et `mtncongo` en production Congo (doc « NOT_ALLOWED_TARGET_ENVIRONMENT : MTN Congo = mtncongo, For Test Environment = sandbox ») ; `production` n'est pas une valeur documentée. En production, `ConfiguredPaymentProvider` refuse désormais une cible vide ou `sandbox`.
+  - **Devises** : la sandbox n'accepte que **EUR** (« Test Currency : the currency used in Sandbox is EUR ») — un `INVALID_CURRENCY` sur XAF en sandbox est normal et ne doit **jamais** être contourné en production par un envoi en EUR ; la production exige la devise du pays (XAF). `MTN_MOMO_CURRENCY` reste `XAF` par défaut et devient un garde-fous de production ; l'EUR n'est admis qu'hors production, pour les tests sandbox uniquement.
+  - **`reason` MTN** : objet `{code, message}` (schéma `ErrorReason`) — parsing corrigé (`reason` = message, `reasonCode` = code officiel, `failureReason()` combine les deux) ; plus aucun cast de tableau en chaîne.
+  - **Authentification** : l'appel `POST /collection/token/` n'envoie plus de corps ni de `Content-Type` (la doc signale un corps sur `/token/` comme cause de 400).
+  - **Montants** : les nombres décimaux JSON strictement entiers (ex. `300.0`) sont acceptés et convertis en entier ; tout autre format reste rejeté (aucun flottant stocké, aucun crédit sur une incohérence).
+  - **Messages de refus** : les corps `ErrorReason` des 4xx sont restitués sous forme `CODE: message` ; les messages de montant minimum affichent la devise configurée au lieu d'un « XAF » codé en dur.
+  - **Reporté** : la classification des erreurs 5xx métier (`INVALID_CURRENCY`, `NOT_ALLOWED_TARGET_ENVIRONMENT`, `INVALID_CALLBACK_URL_HOST`, `NOT_ALLOWED`) en refus définitif à la soumission reste à trancher (le traitement actuel — ambiguïté, puis éventuelle anomalie sans crédit — est conservé) ; l'exigence de format international du téléphone à l'inscription (E.164, risque `PAYER_NOT_FOUND`) est reportée à la phase 4.
+  - **Checklist production** : callback en HTTPS port 443 avec hôte identique au `providerCallbackHost` de l'API user ; liste blanche IP et plages IP des callbacks à obtenir de MTN ; confirmation de l'acceptation de XAF par MTN Congo maintenue.
+- **Conséquences** : le branchement sandbox peut démarrer avec des valeurs documentées (`MTN_MOMO_BASE_URL=https://sandbox.momodeveloper.mtn.com`, `MTN_MOMO_TARGET_ENVIRONMENT=sandbox`, `MTN_MOMO_CURRENCY=EUR` en local, `MTN_MOMO_CALLBACK_URL` vide sans HTTPS) ; D-042 reste applicable mais sa réserve « à confronter à la documentation officielle » est levée pour les points listés ci-dessus.
 
 ---
 
