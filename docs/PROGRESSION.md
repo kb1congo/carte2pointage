@@ -7,8 +7,8 @@
 
 - **Dernière mise à jour** : 2027-01-01
 - **Phase courante** : Phase 3 terminée ; sous-phase 3.7 (branchement réel MTN) — audit de conformité réalisé le 2027-01-01 en lecture seule, rapport remis en attente de validation
-- **Statut** : phases 1 et 2 terminées et validées par la CI GitHub Actions le 2026-12-27 ; phase 3 terminée et validée par la CI GitHub Actions le 2026-12-30 (exécution `52699966521` sur `aa9ad1c`) ; sous-phase 3.7 : audit de conformité MTN du 2027-01-01 (D-047) et corrections C1→C5 + C7 appliquées le même jour — **117 tests PHPUnit / 671 assertions**, `lint:container` et `doctrine:schema:validate` OK, frontend inchangé (1 test Vitest, build OK).
-- **Prochaine action** : pousser les corrections de 3.7 et valider la CI, puis obtenir les credentials MTN MoMo (sandbox) et le tunnel webhook pour les tests réels (3.A→3.E) ; ensuite phase 4 (client PWA) et validation du contenu des CGU `v1`.
+- **Statut** : phases 1 et 2 terminées et validées par la CI GitHub Actions le 2026-12-27 ; phase 3 terminée et validée par la CI GitHub Actions le 2026-12-30 (exécution `52699966521` sur `aa9ad1c`) ; sous-phase 3.7 : audit de conformité MTN du 2027-01-01 (D-047) et corrections C1→C5 + C7, **validées par la CI GitHub Actions le 2027-01-01** (exécution `53098659124` sur `2887c9e`) — **117 tests PHPUnit / 671 assertions**, `lint:container` et `doctrine:schema:validate` OK, frontend inchangé (1 test Vitest, build OK).
+- **Prochaine action** : obtenir les credentials MTN MoMo (sandbox) et décider du tunnel webhook pour les tests réels (3.A→3.E) ; ensuite phase 4 (client PWA) et validation du contenu des CGU `v1`.
 
 ## Phases
 
@@ -92,14 +92,13 @@
 
 ## En cours
 
-- Sous-phase 3.7 — audit de conformité MTN MoMo : **validé par l'utilisateur le 2027-01-01** (rapport remis, décisions C1→C5 + C7 retenues, C6 et le format E.164 du téléphone reportés). Corrections appliquées le même jour (code + documentation + D-047), **117 tests PHPUnit / 671 assertions verts** ; en attente du poussée/CI avant de passer aux tests sandbox réels.
+- Sous-phase 3.7 — audit de conformité MTN MoMo : **validé par l'utilisateur le 2027-01-01** (rapport remis, décisions C1→C5 + C7 retenues, C6 et le format E.164 du téléphone reportés). Corrections appliquées le même jour (code + documentation + D-047), **117 tests PHPUnit / 671 assertions**, CI GitHub Actions validée (exécution `53098659124` sur `2887c9e`). Reste : tests sandbox réels (3.A→3.E) en attente des credentials.
 
 ## Prochaines actions
 
-1. Pousser les corrections 3.7 sur `main` et vérifier la CI GitHub Actions (backend + frontend).
-2. Sous-phase 3.7 (tests réels) : obtenir les credentials MTN MoMo sandbox (API user/apikey via la provisioning API, subscription key), décider du tunnel webhook, exécuter les étapes 3.A→3.E, confirmer l'acceptation de XAF en production par MTN Congo.
-3. Phase 4 — Client PWA : React PWA, tableau de bord, grille, notifications (y compris l'exigence E.164 du téléphone, reportée depuis l'audit).
-4. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
+1. Sous-phase 3.7 (tests réels) : obtenir les credentials MTN MoMo sandbox (API user/apikey via la provisioning API, subscription key), décider du tunnel webhook, exécuter les étapes 3.A→3.E, confirmer l'acceptation de XAF en production par MTN Congo.
+2. Phase 4 — Client PWA : React PWA, tableau de bord, grille, notifications (y compris l'exigence E.164 du téléphone, reportée depuis l'audit).
+3. Rédiger et valider le contenu de la version `v1` des CGU avant toute mise en production (D-041).
 
 ## Blocages et points ouverts
 
@@ -217,7 +216,8 @@
 - Documentation : `.env.example` (valeur pays `mtncongo`, URLs sandbox/production, devise sandbox EUR, callback HTTPS facultatif), `README.md`, `docs/ARCHITECTURE.md`, `docs/DECISIONS.md` (**D-047** ajoutée, D-047 complète D-042), `AGENTS.md` (décision de phase 3, points ouverts, compteurs).
 - Tests : **117 tests PHPUnit / 671 assertions** verts (+13 : 4 dans `MtnMomoProviderTest`, 9 dans `ConfiguredPaymentProviderTest`), `lint:container` et `doctrine:schema:validate` OK.
 - Décisions ajoutées ou modifiées : D-047 ajoutée ; D-042 complétée (« Suites : confrontation réalisée le 2027-01-01 »), aucune décision supprimée.
-- Blocages : credentials MTN sandbox et tunnel webhook (étapes 3.A→3.E) ; validation CI après poussée.
+- CI GitHub Actions validée le 2027-01-01 (exécution `53098659124` sur `2887c9e`) : jobs backend (migrations + PHPUnit 117 tests) et frontend (build + Vitest) verts.
+- Blocages : credentials MTN sandbox et tunnel webhook (étapes 3.A→3.E).
 
 ## Modèle de mise à jour
 
