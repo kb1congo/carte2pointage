@@ -545,6 +545,30 @@
 
 ---
 
+## D-048 — Tests sandbox MTN réels et message de paiement sans `#` (sous-phase 3.7)
+
+- **Date** : 2027-01-01
+- **Statut** : Acceptée
+- **Contexte** : Premiers tests réels contre la sandbox MTN MoMo avec les credentials de test fournis, configurés uniquement dans le `.env` local ignoré par Git (`PAYMENT_DRIVER=mtn`, `MTN_MOMO_CURRENCY=EUR` pour la sandbox selon D-047).
+- **Constat lors des tests (3.A→3.B)** :
+  - `POST /collection/token/` via `Symfony HttpClient` (Basic auth + `Ocp-Apim-Subscription-Key`, sans corps) → **HTTP 200**, jeton d'une durée de 3600 s ; le client envoie `Content-Length: 0`. Un appel curl sans `Content-Length` reçoit un **HTTP 411** du gateway (pas un problème du code applicatif).
+  - `POST /collection/v1_0/requesttopay` direct avec le corps fourni (`amount` `"100"`, `currency` `"EUR"`, `externalId` `"TEST-001"`, MSISDN `242066206174`) → **HTTP 202**, puis `GET` du statut → **`SUCCESSFUL`** (transaction `1617023094`).
+  - **Rejet WAF** : le même appel avec les messages générés par l'application `Versement carte #1` (`#`) reçoit **HTTP 200** avec une page HTML « Request Rejected » (support ID) : la demande n'est pas créée (`GET` renvoie 404). Le gateway sandbox rejette donc tout payload contenant `#` dans `payerMessage`/`payeeNote`.
+  - **Robustesse du code face au rejet** : le HTTP 200 inattendu est traité comme une erreur technique de soumission (paiement laissé `pending` avec `last_error`, aucun crédit) ; la réconciliation tente ensuite le statut, reçoit 404 et crée une anomalie **`provider_not_found`** sans crédit (paiement passé en `anomaly`). Comportement conforme à D-038/D-044/D-046 (aucun crédit sans confirmation).
+- **Décision** :
+  - Le message envoyé à MTN devient `Versement carte {id}` (sans `#`) ; `payeeNote` reprend le même message (le provider les aligne déjà).
+  - Un test fonctionnel vérifie le message réellement transmis au provider (`Versement carte {id}`, sans `#`).
+  - Aucune règle métier, aucun montant, aucune devise par défaut ne changent (`MTN_MOMO_CURRENCY=XAF` reste la valeur de production ; l'EUR reste limité aux tests sandbox locaux).
+- **Validation du flux applicatif complet (3.B→3.E)** :
+  - `POST /api/cards/1/payments` (`143 EUR`, en-tête `Idempotency-Key`) → **201**, paiement `pending`, intention `submitted`, référence UUID persistée ; rejeu de la même clé → même paiement ; même clé avec un autre montant → **409 `IDEMPOTENCY_KEY_CONFLICT`**.
+  - Statut MTN réel **`SUCCESSFUL`** (transaction `1271113545`) ; réconciliation manuelle après le délai de 60 s → **1 confirmé** ; `GET /api/payments/2` → `confirmed`, transaction enregistrée, allocation de 143 sur l'échéance 1 (`paid`), carte `total_paid_amount` 143 / `remaining_to_save_amount` 858 / `last_confirmed_payment_at` renseigné.
+  - Grand livre : écritures équilibrées débit 143 `mtn:collections` / crédit 143 `card:1:savings` (devise EUR de la sandbox), `app:payments:check-invariants` → **OK** ; seconde réconciliation → **0 traité** (idempotence).
+  - Le scheduler a bien réconcilié seul le premier paiement rejeté (anomalie `provider_not_found` à 11:25:01).
+- **Limites/points reportés** : le webhook réel n'est pas testé en local (`MTN_MOMO_CALLBACK_URL` vide, pas de callback HTTPS — la réconciliation couvre) ; la production reste désactivée ; credentials uniquement dans `.env` local ignoré (les tests/CI utilisent `FakePaymentProvider`).
+- **Conséquences** : la chaîne MTN Collections réelle (jeton, soumission, statut, confirmation, imputation, grand livre) est validée en sandbox ; D-047 est confirmée sur les valeurs réelles (EUR, `X-Target-Environment: sandbox`, en-têtes, 202). Restent pour la production : confirmation XAF par MTN Congo, callback HTTPS public (hôte déclaré), liste blanche/plages IP callbacks, puis credentials de production.
+
+---
+
 ## Décisions remplacées (archive)
 
 ## D-S01 — Pas de versement anticipé

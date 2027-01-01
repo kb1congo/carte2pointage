@@ -37,6 +37,9 @@ final class PaymentTest extends ApiTestCase
         self::assertNotNull($request);
         self::assertSame(300, $request->amount);
         self::assertSame('XAF', $request->currency);
+        // Le WAF sandbox MTN rejette le caractère « # » (constat 2027-01-01).
+        self::assertSame('Versement carte '.$cardId, $request->payerMessage);
+        self::assertStringNotContainsString('#', (string) $request->payerMessage);
 
         self::assertSame(0, $this->countRows('ledger_entries'));
         self::assertSame(0, $this->countRows('payment_allocations'));

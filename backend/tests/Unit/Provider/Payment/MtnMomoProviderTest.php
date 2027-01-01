@@ -266,7 +266,7 @@ final class MtnMomoProviderTest extends TestCase
             amount: $amount,
             currency: 'XAF',
             payerMsisdn: '242061234567',
-            payerMessage: 'Versement carte #1',
+            payerMessage: 'Versement carte 1',
             callbackUrl: 'https://example.test/webhooks/mtn',
         );
     }

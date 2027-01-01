@@ -282,7 +282,9 @@ final class PaymentService
             amount: $payment->getAmount(),
             currency: $payment->getCurrency(),
             payerMsisdn: ltrim(trim($payment->getUser()->getPhone()), '+'),
-            payerMessage: sprintf('Versement carte #%d', (int) $payment->getCard()->getId()),
+            // Pas de « # » : le WAF de la sandbox MTN rejette le payload
+            // (HTTP 200 + page HTML « Request Rejected », 2027-01-01).
+            payerMessage: sprintf('Versement carte %d', (int) $payment->getCard()->getId()),
             callbackUrl: $this->callbackUrl,
         );
 
