@@ -466,8 +466,8 @@
   - **Driver simulé** : `FakePaymentProvider` pour le développement et les tests, sans aucun paiement réel ; il permet de piloter `successful`, `failed`, `timeout`, `pending`, les refus et les pannes réseau. En production, le driver `fake` est interdit.
   - **Authentification et erreurs** : OAuth2 (`client_credentials`) avec jeton mis en cache et une nouvelle tentative après HTTP 401 ; refus 4xx = refus définitif de la demande ; 5xx/timeout = erreur technique **ambiguë** qui ne conclut jamais à un échec (le paiement reste `pending` et sera réconcilié).
   - **Credentials** : uniquement en variables d'environnement, jamais dans Git ni dans la CI ; le contenu réel des URLs, en-têtes, format MSISDN et codes d'erreur MTN reste à confronter à la documentation officielle avant la mise en production (sous-phase de validation sandbox).
-  - **Suites** : confrontation à la documentation officielle réalisée le 2027-01-01 (D-047).
-- **Conséquences** : Le cœur du flux (initiation, webhook, réconciliation, imputation, grand livre) est développé et testé sans credentials ; seul le branchement réel MTN (sandbox puis production) reste ouvert. XAF n'est pas confirmé accepté en production par MTN Congo : la validation reste une condition de mise en production.
+  - **Suites** : confrontation à la documentation officielle réalisée le 2027-01-01 (D-047) ; branchement sandbox validé en conditions réelles le 2027-01-01 (D-048 : jeton, `requesttopay` 202, statut `SUCCESSFUL`, réconciliation, imputation, grand livre, invariants).
+- **Conséquences** : Le cœur du flux (initiation, webhook, réconciliation, imputation, grand livre) est développé et testé ; la sandbox réelle est validée (D-048). Seule la **production** reste ouverte : XAF n'est pas encore confirmé accepté par MTN Congo, le callback HTTPS public et les plages IP restent à obtenir de MTN ; leur validation reste une condition de mise en production (aucune activation automatique).
 
 ## D-043 — Webhook : journalisation, déduplication et revérification systématique
 
